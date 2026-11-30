@@ -1,14 +1,13 @@
 /* ==========================================================
    Pixel Habits – Styles
    ========================================================== */
-/* Ziffern in höher aufgelöster Pixelschrift (Jersey 25, SIL OFL) – nur für Zahlen
-   und die Zeichen dazwischen; Buchstaben bleiben in Pixelify Sans. */
+/* Haupttext in fein aufgelöster Pixelschrift (Jersey 25, SIL OFL, lokal eingebunden).
+   Pixelify Sans nur noch fürs Logo. */
 @font-face {
-  font-family: 'PH Digits';
+  font-family: 'PH Text';
   src: url('fonts/jersey-25.woff2') format('woff2');
   font-display: swap;
   size-adjust: 118%;
-  unicode-range: U+0025, U+002B-002C, U+002E-003A, U+2013, U+2212;
 }
 :root {
   --bg: #f2ede3;
@@ -22,7 +21,7 @@
   --accent-ink: #ffffff;
   --miss: #e04b3a;
   --ok: #3e9d58;
-  --font: 'PH Digits', 'Pixelify Sans', ui-monospace, 'Cascadia Mono', 'Courier New', monospace;
+  --font: 'PH Text', ui-monospace, 'Cascadia Mono', 'Courier New', monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -55,6 +54,7 @@ body {
   font-family: var(--font);
   font-size: 16px;
   line-height: 1.35;
+  font-synthesis: none; /* Schrift hat nur einen Schnitt – kein verschmiertes Fake-Bold */
   padding-bottom: env(safe-area-inset-bottom);
 }
 button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
@@ -69,7 +69,7 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
   background: var(--bg);
   border-bottom: 3px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 21px; font-weight: 700; letter-spacing: 1px; }
+.brand { font-family: 'Pixelify Sans', var(--font); display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 21px; font-weight: 700; letter-spacing: 1px; }
 .brand .px { width: 26px; color: var(--miss); }
 .brand b { color: var(--accent); }
 .tabs { display: flex; gap: 8px; }
