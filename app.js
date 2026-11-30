@@ -3,7 +3,7 @@
    Pixel Habits – alles lokal im Browser (localStorage)
    ========================================================== */
 
-const APP_VERSION = '1.1.0'; // muss zu VERSION in sw.js passen
+const APP_VERSION = '1.2.0'; // muss zu VERSION in sw.js passen
 const LS_KEY = 'pixelhabits.v1';
 const COLORS = ['#4caf6d', '#3f8fd8', '#e8913a', '#d75f93', '#8a6bd8', '#2fa79c', '#d6ad2b', '#7c8798'];
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -79,6 +79,15 @@ function normalize(d) {
       created: okKey(c.created) ? c.created : todayKey(),
     })),
     counts: d.counts && typeof d.counts === 'object' ? d.counts : {},
+    challenges: (Array.isArray(d.challenges) ? d.challenges : []).filter(c => c && c.id && okKey(c.start)).map(c => ({
+      id: String(c.id), name: String(c.name || 'Challenge'), start: c.start,
+      days: Math.min(365, Math.max(1, parseInt(c.days, 10) || 7)),
+      goals: (Array.isArray(c.goals) ? c.goals : []).filter(g => g && g.id).map(g => ({
+        id: String(g.id), name: String(g.name || 'Ziel'), target: Number(g.target) > 0 ? Number(g.target) : 1,
+        unit: String(g.unit || ''), habit: g.habit ? String(g.habit) : null,
+      })),
+    })),
+    cvals: d.cvals && typeof d.cvals === 'object' ? d.cvals : {},
     ui: d.ui && typeof d.ui === 'object' ? d.ui : {},
   };
 }
@@ -93,7 +102,7 @@ function save() {
 
 let S = load();
 const ui = {
-  page: ['tracker', 'counter', 'stats'].includes(S.ui.page) ? S.ui.page : 'tracker',
+  page: ['tracker', 'counter', 'challenges', 'stats'].includes(S.ui.page) ? S.ui.page : 'tracker',
   sel: S.ui.sel || 'overview',
   week: thisMonday(),
   range: { habit: 1, counter: 1 },
@@ -186,7 +195,8 @@ function render() {
   if (strip) ui.stripScroll = strip.scrollLeft;
   $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.page === ui.page));
   const app = $('#app');
-  app.innerHTML = ui.page === 'tracker' ? renderTracker() : ui.page === 'counter' ? renderCounters() : renderStats();
+  app.innerHTML = ui.page === 'tracker' ? renderTracker() : ui.page === 'counter' ? renderCounters()
+    : ui.page === 'challenges' ? renderChallenges() : renderStats();
   afterRender();
 }
 
@@ -515,6 +525,94 @@ function statsCounter(c) {
     </div>`;
 }
 
+/* ---------- Seite: Challenges ---------- */
+const chEnd = c => key(addDays(parse(c.start), c.days - 1));
+const linkedHabit = g => (g.habit && S.habits.find(x => x.id === g.habit)) || null;
+const goalColor = (g, i) => { const h = linkedHabit(g); return h ? h.color : COLORS[i % COLORS.length]; };
+const amt = (v, u) => `${fmtNum(v)}${u ? ' ' + esc(fmtNum(v) === '1' && u === 'Tage' ? 'Tag' : u) : ''}`;
+
+/** "3,5" · "1:30" · "70.000" · "2 h" → Zahl (leer = 0, ungültig = NaN) */
+function parseAmount(s) {
+  s = String(s ?? '').replace(/\s/g, '').replace(/h$/i, '');
+  if (!s) return 0;
+  const m = /^(\d+):(\d{1,2})$/.exec(s);
+  let v;
+  if (m) v = +m[1] + +m[2] / 60;
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) v = Number(s.replace(/\./g, ''));
+  else v = Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s);
+  return Math.round(v * 100) / 100;
+}
+
+function goalDone(c, g) {
+  const end = chEnd(c), h = linkedHabit(g);
+  if (h) return Object.keys(S.done[h.id] || {}).filter(k => k >= c.start && k <= end).length;
+  return Object.entries(S.cvals[g.id] || {}).reduce((s, [k, v]) => (k >= c.start && k <= end ? s + v : s), 0);
+}
+
+function renderChallenges() {
+  if (!S.challenges.length) {
+    return `<section class="panel empty"><div class="art">${ICON.heart}</div><h2>Noch keine Challenges</h2>
+      <p>Eine Challenge hat einen festen Zeitraum und Ziele für die ganze Zeit – z. B. 7 Tage, 14 h Uni, 70.000 Schritte.
+      Du trägst am Tagesende ein, was du geschafft hast, und siehst, ob du im Plan bist.</p>
+      <div class="row center"><button class="btn primary" data-act="add-challenge">+ Erste Challenge</button></div></section>`;
+  }
+  const today = todayKey();
+  const act = S.challenges.filter(c => chEnd(c) >= today).sort((a, b) => (a.start < b.start ? -1 : 1));
+  const past = S.challenges.filter(c => chEnd(c) < today).sort((a, b) => (a.start > b.start ? -1 : 1));
+  return `${act.map(challengeCard).join('')}
+    <button class="btn add chadd" data-act="add-challenge">+ Challenge erstellen</button>
+    <p class="hint">Gefüllter Balken = geschafft · Schraffur und Strich = wo du bei gleichmäßigem Tempo heute Abend sein müsstest.</p>
+    ${past.length ? `<h3 class="sec">Abgeschlossen</h3>${past.map(challengeCard).join('')}` : ''}`;
+}
+
+function challengeCard(c) {
+  const today = todayKey(), end = chEnd(c), N = c.days;
+  const started = c.start <= today, over = end < today, live = started && !over;
+  const dayNo = over ? N : started ? daysBetween(c.start, today) + 1 : 0;
+  const tfrac = over ? 1 : started ? Math.min(1, (Date.now() - parse(c.start)) / (N * 864e5)) : 0;
+  const remDays = over ? 0 : started ? N - dayNo + 1 : N;
+  let sumPct = 0, reached = 0;
+  const rows = c.goals.map((g, i) => {
+    const done = goalDone(c, g), t = g.target, p = Math.min(1, done / t);
+    sumPct += p;
+    if (done >= t) reached++;
+    const sollT = t * dayNo / N, sollY = t * Math.max(0, dayNo - 1) / N, rest = Math.max(0, t - done);
+    let st, cls = '';
+    if (done >= t) { st = `${ICON.check} geschafft`; cls = 'ok'; }
+    else if (over) { st = `${amt(rest, g.unit)} gefehlt`; cls = 'fail'; }
+    else if (!started) st = `≈ ${amt(t / N, g.unit)} pro Tag`;
+    else if (done >= sollT) { st = `im Plan${done - sollT >= 0.05 ? ` (+${amt(done - sollT, g.unit)})` : ''}`; cls = 'ok'; }
+    else if (done >= sollY - 1e-9) st = `heute noch ${amt(sollT - done, g.unit)} für den Plan`;
+    else { st = `${amt(sollY - done, g.unit)} hinterher`; cls = 'fail'; }
+    const perDay = live && rest > 0 ? `noch ${amt(rest / remDays, g.unit)} / Tag` : '';
+    const sp = Math.min(100, sollT / t * 100);
+    return `<div class="goal" style="--c:${goalColor(g, i)}">
+      <div class="gtop"><span class="gname"><i></i><span>${esc(g.name)}</span>${linkedHabit(g) ? '<small class="gsrc">Habit</small>' : ''}</span>
+        <span class="gval"><b>${fmtNum(done)}</b> / ${amt(t, g.unit)}</span></div>
+      <div class="gbar" data-tip="${esc(`Geschafft ${fmtNum(done)} · Soll bis heute Abend ${fmtNum(Math.round(sollT * 10) / 10)}`)}">
+        ${live ? `<i class="soll" style="width:${sp}%"></i>` : ''}<b style="width:${p * 100}%"></b>${live ? `<em style="left:${sp}%"></em>` : ''}
+      </div>
+      <div class="gsub"><span class="${cls}">${st}</span><span>${perDay}</span></div></div>`;
+  }).join('');
+  const pct = c.goals.length ? Math.round(sumPct / c.goals.length * 100) : 0;
+  const inD = started ? 0 : daysBetween(today, c.start);
+  const tlabel = over ? `beendet · ${reached} von ${c.goals.length} Zielen erreicht`
+    : !started ? `startet ${inD === 1 ? 'morgen' : `in ${inD} Tagen`}`
+    : `Tag ${dayNo} von ${N} · ${remDays === 1 ? 'letzter Tag' : `noch ${remDays} Tage inkl. heute`}`;
+  const canEnter = started && c.goals.some(g => !linkedHabit(g));
+  return `<section class="panel chcard ${over ? 'over' : ''}">
+    <div class="chhead"><div class="chtitle"><h2>${esc(c.name)}</h2>
+      <div class="range">${fmtDay(parse(c.start))} – ${fmtDay(parse(end))} ${parse(end).getFullYear()}</div></div>
+      <div class="chpct">${pct}<small>%</small></div></div>
+    <div class="tline"><span>Zeit</span><span>${tlabel}</span></div>
+    <div class="tbar"><b style="width:${tfrac * 100}%"></b></div>
+    ${rows}
+    <div class="chactions">
+      ${canEnter ? `<button class="btn primary" data-act="entry" data-id="${c.id}">+ Tag eintragen</button>` : ''}
+      <button class="btn" data-act="edit-challenge" data-id="${c.id}">${ICON.edit} Bearbeiten</button>
+    </div></section>`;
+}
+
 /* ==========================================================
    Modals
    ========================================================== */
@@ -632,6 +730,100 @@ function counterModal(c) {
     });
 }
 
+function challengeModal(c) {
+  const isNew = !c;
+  const d = c || { name: '', start: todayKey(), days: 7, goals: [] };
+  const blank = { id: '', name: '', target: '', unit: '', habit: null };
+  const goals = d.goals.length ? d.goals : [blank];
+  const opts = sel => `<option value="">manuell</option>${S.habits.map(h => `<option value="${h.id}" ${h.id === sel ? 'selected' : ''}>Habit: ${esc(h.name)}</option>`).join('')}`;
+  const row = g => `<div class="grow" data-gid="${g.id}">
+      <input type="text" name="gn" class="gn" maxlength="40" placeholder="Ziel, z. B. Uni" value="${esc(g.name)}" autocomplete="off">
+      <button type="button" class="btn tiny" data-m="rmgoal" aria-label="Ziel entfernen">${ICON.miss}</button>
+      <input type="text" name="gt" inputmode="decimal" placeholder="Menge" value="${g.target === '' ? '' : String(g.target).replace('.', ',')}" autocomplete="off">
+      <input type="text" name="gu" maxlength="12" placeholder="Einheit" value="${esc(g.unit)}" autocomplete="off">
+      <select name="gh">${opts(g.habit)}</select></div>`;
+  openModal(`<h2>${isNew ? 'Neue Challenge' : 'Challenge bearbeiten'}</h2>
+    <label class="fl"><span>Name</span><input type="text" name="chn" maxlength="40" placeholder="z. B. Fokus-Woche" value="${esc(d.name)}" autocomplete="off"></label>
+    <div class="row2"><label class="fl"><span>Start</span><input type="date" name="chs" value="${d.start}"></label>
+      <label class="fl"><span>Dauer in Tagen</span><input type="number" name="chd" min="1" max="365" value="${d.days}"></label></div>
+    <div class="fl"><span>Ziele für den ganzen Zeitraum</span><div class="goals">${goals.map(row).join('')}</div>
+      <button type="button" class="btn small" data-m="addgoal">+ Ziel</button></div>
+    <p class="hint">Einheit frei wählbar (h, Schritte, ×, L …). Mit „Habit“ zählt das Ziel automatisch die erledigten Tage aus dem Tracker – z. B. „Wasser“ mit Menge 7.</p>
+    ${isNew ? '' : '<div class="mrow"><button type="button" class="btn small danger" data-m="del">Challenge löschen</button></div>'}
+    ${footer}`,
+    (m, b, f) => {
+      if (m === 'addgoal') {
+        $('.goals', f).insertAdjacentHTML('beforeend', row(blank));
+        $('.goals .grow:last-child .gn', f).focus();
+      } else if (m === 'rmgoal') {
+        if ($$('.grow', f).length > 1) b.closest('.grow').remove();
+        else $$('input', b.closest('.grow')).forEach(i => { i.value = ''; });
+      } else if (m === 'del') askConfirm(`Challenge „${esc(c.name)}“ mit allen Einträgen löschen?`, 'Löschen', () => {
+        c.goals.forEach(g => delete S.cvals[g.id]);
+        S.challenges = S.challenges.filter(x => x !== c);
+        save(); render(); toast('Challenge gelöscht');
+      });
+    },
+    f => {
+      const name = f.elements.chn.value.trim();
+      if (!name) { f.elements.chn.focus(); toast('Bitte einen Namen eingeben'); return false; }
+      const start = f.elements.chs.value || todayKey();
+      const days = Math.min(365, Math.max(1, parseInt(f.elements.chd.value, 10) || 7));
+      const list = [];
+      for (const r of $$('.grow', f)) {
+        const gn = $('[name=gn]', r).value.trim();
+        if (!gn) continue;
+        const t = parseAmount($('[name=gt]', r).value);
+        if (!(t > 0)) { $('[name=gt]', r).focus(); toast(`„${gn}“: Menge fehlt`); return false; }
+        const habit = $('[name=gh]', r).value || null;
+        list.push({ id: r.dataset.gid || uid(), name: gn, target: t, unit: $('[name=gu]', r).value.trim() || (habit ? 'Tage' : ''), habit });
+      }
+      if (!list.length) { toast('Mindestens ein Ziel eintragen'); return false; }
+      if (isNew) S.challenges.push({ id: uid(), name, start, days, goals: list });
+      else {
+        c.goals.filter(g => !list.some(x => x.id === g.id)).forEach(g => delete S.cvals[g.id]);
+        Object.assign(c, { name, start, days, goals: list });
+      }
+      save(); render();
+    });
+}
+
+function entryModal(c, day) {
+  const today = todayKey(), end = chEnd(c), last = end < today ? end : today;
+  day = day || last;
+  const days = [];
+  for (let d = parse(c.start); key(d) <= last; d = addDays(d, 1)) days.push(key(d));
+  const manual = c.goals.filter(g => !linkedHabit(g)), linked = c.goals.filter(g => linkedHabit(g));
+  const val = g => { const v = (S.cvals[g.id] || {})[day]; return v ? String(v).replace('.', ',') : ''; };
+  openModal(`<h2>Eintragen</h2>
+    <div class="fl"><span>Tag</span><div class="dchips">${days.map(k => {
+      const d = parse(k);
+      return `<button type="button" data-m="day" data-v="${k}" class="dchip ${k === day ? 'on' : ''}">${DAYS[(d.getDay() + 6) % 7]}<b>${d.getDate()}.</b></button>`;
+    }).join('')}</div></div>
+    ${manual.map((g, i) => `<label class="erow" style="--c:${goalColor(g, c.goals.indexOf(g))}"><span class="en"><b>${esc(g.name)}</b>
+        <small>bisher ${amt(goalDone(c, g), g.unit)} von ${amt(g.target, g.unit)}</small></span>
+      <input type="text" inputmode="decimal" name="v_${g.id}" value="${val(g)}" placeholder="0" autocomplete="off"><em>${esc(g.unit)}</em></label>`).join('')}
+    ${linked.length ? `<p class="hint">Automatisch aus dem Tracker: ${linked.map(g => esc(g.name)).join(', ')}.</p>` : ''}
+    <p class="hint">Menge nur für diesen Tag eintragen, nicht die Gesamtsumme. Stunden gehen auch als 1:30.</p>
+    ${footer}`,
+    (m, b) => { if (m === 'day') entryModal(c, b.dataset.v); },
+    f => {
+      const vals = {};
+      for (const g of manual) {
+        const inp = f.elements['v_' + g.id], v = parseAmount(inp.value);
+        if (Number.isNaN(v) || v < 0) { inp.focus(); toast(`„${g.name}“: keine gültige Zahl`); return false; }
+        vals[g.id] = v;
+      }
+      for (const [id, v] of Object.entries(vals)) {
+        const m = S.cvals[id] || (S.cvals[id] = {});
+        if (v > 0) m[day] = v; else delete m[day];
+      }
+      save(); render(); toast(`${fmtDate(day)} gespeichert`);
+    });
+  const on = $('.dchip.on', modal);
+  if (on) on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.clientWidth / 2;
+}
+
 function settingsModal() {
   openModal(`<h2>Daten &amp; Backup</h2>
     <p class="hint">Alles wird nur lokal in diesem Browser gespeichert. Browserdaten löschen = Habits weg – also ab und zu ein Backup ziehen. Über Export/Import kannst du die Daten auch auf ein anderes Gerät mitnehmen.</p>
@@ -641,7 +833,7 @@ function settingsModal() {
       <input type="file" id="importFile" accept="application/json,.json" hidden>
       <button type="button" class="btn danger" data-m="reset">Alle Daten löschen</button>
     </div>
-    <p class="hint">${S.habits.length} Habits · ${S.counters.length} Zähler · Version ${APP_VERSION}</p>
+    <p class="hint">${S.habits.length} Habits · ${S.counters.length} Zähler · ${S.challenges.length} Challenges · Version ${APP_VERSION}</p>
     <div class="mfoot"><button type="button" class="btn primary" data-m="cancel">Fertig</button></div>`,
     (m, b, f) => {
       if (m === 'export') exportData();
@@ -691,6 +883,18 @@ function loadDemo() {
     const m = S.counts[c.id] = {};
     for (let d = parse(start); key(d) < today; d = addDays(d, 1)) { const v = Math.floor(rnd() * (mx + 1)); if (v) m[key(d)] = v; }
   });
+  const lesen = S.habits.find(h => h.name === 'Lesen');
+  const d0 = key(addDays(parse(today), -2)), d1 = key(addDays(parse(today), -1));
+  const ch = { id: uid(), name: 'Fokus-Woche', start: d0, days: 7, goals: [
+    { id: uid(), name: 'Uni & Bachelorarbeit', target: 14, unit: 'h', habit: null },
+    { id: uid(), name: 'Schritte', target: 70000, unit: 'Schritte', habit: null },
+    { id: uid(), name: 'Sim', target: 3.5, unit: 'h', habit: null },
+    { id: uid(), name: 'Lesen', target: 7, unit: 'Tage', habit: lesen.id },
+  ] };
+  S.challenges.push(ch);
+  S.cvals[ch.goals[0].id] = { [d0]: 2.5, [d1]: 1.5 };
+  S.cvals[ch.goals[1].id] = { [d0]: 11200, [d1]: 12400 };
+  S.cvals[ch.goals[2].id] = { [d0]: 0.75 };
   save(); ui.centerStrip = true; render(); toast('Beispieldaten geladen');
 }
 
@@ -785,6 +989,9 @@ $('#app').addEventListener('click', e => {
       bump(c, -1); render(); popAt(id, '−1');
       break;
     }
+    case 'add-challenge': challengeModal(); break;
+    case 'edit-challenge': challengeModal(S.challenges.find(x => x.id === id)); break;
+    case 'entry': { const c = S.challenges.find(x => x.id === id); if (c) entryModal(c); break; }
     case 'sel': ui.sel = b.dataset.sel; persistUi(); render(); scrollTo({ top: 0 }); break;
     case 'range': ui.range[b.dataset.kind] = +b.dataset.v; render(); break;
   }

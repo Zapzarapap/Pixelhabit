@@ -9,6 +9,9 @@ Alle Daten bleiben lokal im Browser (`localStorage`).
   Verpasste Tage bei täglichen Habits und verfehlte Wochenziele werden rot markiert. Wochen per Pfeil, Wischen,
   Pfeiltasten oder über die KW-Leiste wechseln. Vergangene Tage lassen sich nachtragen.
 - **Zähler** – Karten antippen = +1, mit −1 korrigieren. Pro Zähler wählbar, ob die große Zahl Heute / Woche / Gesamt zeigt.
+- **Challenges** – fester Zeitraum (z. B. 7 Tage) mit Zielen für die ganze Zeit (14 h Uni, 70.000 Schritte …).
+  Zeitbalken oben, pro Ziel ein Fortschrittsbalken mit Soll-Marke für gleichmäßiges Tempo. Werte am Tagesende
+  über „Tag eintragen“ erfassen; Ziele können auch mit einem Habit verknüpft werden und zählen dann automatisch.
 - **Statistik** – Übersicht über alle Habits & Zähler sowie Detailseiten mit Quote, Serien, Wochen-Verlauf,
   Kalender-Heatmap und Wochentags-Auswertung.
 

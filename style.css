@@ -384,6 +384,62 @@ dialog::backdrop { background: rgba(20, 15, 30, .55); }
 .toast .btn { box-shadow: 2px 2px 0 rgba(0, 0, 0, .35); }
 
 /* ==========================================================
+   Challenges
+   ========================================================== */
+.chhead { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.chtitle { min-width: 0; }
+.chhead h2 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+.chpct { margin-left: auto; font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.chpct small { font-size: 18px; color: var(--muted); }
+.tline { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.tbar { height: 14px; margin-bottom: 18px; background: var(--soft); border: 2px solid var(--line); }
+.tbar b { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--ink) 0 8px, transparent 8px 10px); }
+.goal { margin-bottom: 16px; }
+.gtop { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.gname { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 600; }
+.gname > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gname i { flex-shrink: 0; width: 12px; height: 12px; background: var(--c); border: 2px solid var(--line); }
+.gsrc { flex-shrink: 0; padding: 0 4px; font-size: 11px; font-weight: 400; color: var(--muted); border: 1px solid var(--muted); }
+.gval { flex-shrink: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gval b { font-size: 16px; color: var(--ink); }
+.gbar { position: relative; height: 22px; margin: 5px 0 4px; background: var(--soft2); border: 2px solid var(--line); }
+.gbar .soll { position: absolute; top: 0; bottom: 0; left: 0; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--c) 45%, transparent) 0 3px, transparent 3px 7px); }
+.gbar b { position: absolute; top: 0; bottom: 0; left: 0; background: var(--c); box-shadow: inset -3px -3px 0 rgba(0, 0, 0, .18), inset 3px 3px 0 rgba(255, 255, 255, .28); }
+.gbar em { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -2px; background: var(--ink); }
+.gsub { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 12px; color: var(--muted); }
+.gsub .ok { color: var(--ok); }
+.gsub .fail { color: var(--miss); font-weight: 600; }
+.gsub .px { display: inline-block; width: 10px; vertical-align: -1px; }
+.chactions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.chactions .primary { flex: 1; }
+.chcard.over { opacity: .85; }
+.chadd { margin: 0 0 8px; }
+.sec { margin: 28px 0 12px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+
+/* Challenge-Dialoge */
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row2 .fl input { min-width: 0; width: 100%; }
+.goals { display: flex; flex-direction: column; gap: 8px; }
+.grow { display: grid; grid-template-columns: 1fr 1fr 1.4fr auto; gap: 6px; padding: 8px; background: var(--soft2); border: 2px solid var(--line); }
+.grow .gn { grid-column: 1 / 4; }
+.grow select { grid-column: 3 / 5; }
+.grow input, .grow select {
+  min-width: 0; padding: 7px 8px; font: inherit; font-size: 15px; font-weight: 400;
+  color: var(--ink); background: var(--bg); border: 2px solid var(--line); border-radius: 0; outline: none;
+}
+.grow input:focus, .grow select:focus { box-shadow: 2px 2px 0 var(--accent); }
+.dchips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.dchip { display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; min-width: 46px; padding: 4px 6px; font-size: 12px; font-weight: 400; background: var(--panel); border: 2px solid var(--line); }
+.dchip b { font-size: 16px; }
+.dchip.on { background: var(--ink); color: var(--bg); }
+.erow { display: flex; align-items: center; gap: 10px; padding-left: 10px; border-left: 6px solid var(--c); }
+.en { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.en small { font-size: 12px; color: var(--muted); }
+.erow input { width: 110px; padding: 9px; font: inherit; font-size: 17px; text-align: right; color: var(--ink); background: var(--bg); border: 3px solid var(--line); outline: none; }
+.erow input:focus { box-shadow: 3px 3px 0 var(--accent); }
+.erow em { width: 62px; font-size: 13px; font-style: normal; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+
+/* ==========================================================
    Mobil
    ========================================================== */
 @media (max-width: 720px) {
@@ -392,7 +448,10 @@ dialog::backdrop { background: rgba(20, 15, 30, .55); }
 @media (max-width: 640px) {
   .top { gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; }
   .tabs { order: 3; width: 100%; }
-  .tab { flex: 1; padding: 7px 4px; }
+  .tabs { gap: 6px; }
+  .tab { flex: 1; min-width: 0; padding: 7px 2px; font-size: 14px; }
+  .erow em { width: 44px; }
+  .erow input { width: 92px; }
   main { padding: 14px 10px 56px; }
   .panel { padding: 10px; }
   .kw { font-size: 23px; }
@@ -407,6 +466,10 @@ dialog::backdrop { background: rgba(20, 15, 30, .55); }
   .cfoot { flex-direction: column; align-items: stretch; }
   .cbtns { justify-content: space-between; }
   .tv { font-size: 26px; }
+}
+
+@media (max-width: 420px) {
+  .tab { font-size: 12px; letter-spacing: -.3px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
