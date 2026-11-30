@@ -1,6 +1,15 @@
 /* ==========================================================
    Pixel Habits – Styles
    ========================================================== */
+/* Ziffern in höher aufgelöster Pixelschrift (Jersey 25, SIL OFL) – nur für Zahlen
+   und die Zeichen dazwischen; Buchstaben bleiben in Pixelify Sans. */
+@font-face {
+  font-family: 'PH Digits';
+  src: url('fonts/jersey-25.woff2') format('woff2');
+  font-display: swap;
+  size-adjust: 118%;
+  unicode-range: U+0025, U+002B-002C, U+002E-003A, U+2013, U+2212;
+}
 :root {
   --bg: #f2ede3;
   --panel: #fffcf6;
@@ -13,7 +22,7 @@
   --accent-ink: #ffffff;
   --miss: #e04b3a;
   --ok: #3e9d58;
-  --font: 'Pixelify Sans', ui-monospace, 'Cascadia Mono', 'Courier New', monospace;
+  --font: 'PH Digits', 'Pixelify Sans', ui-monospace, 'Cascadia Mono', 'Courier New', monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {

@@ -3,7 +3,7 @@
    Pixel Habits – alles lokal im Browser (localStorage)
    ========================================================== */
 
-const APP_VERSION = '1.2.0'; // muss zu VERSION in sw.js passen
+const APP_VERSION = '1.2.1'; // muss zu VERSION in sw.js passen
 const LS_KEY = 'pixelhabits.v1';
 const COLORS = ['#4caf6d', '#3f8fd8', '#e8913a', '#d75f93', '#8a6bd8', '#2fa79c', '#d6ad2b', '#7c8798'];
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];

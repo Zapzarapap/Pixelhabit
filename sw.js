@@ -9,7 +9,7 @@
 // Alle Daten liegen in localStorage → kein Datenverlust beim Neuladen.
 // Ausnahme: Läuft noch die allererste Version (Cache „pixelhabits-v2“, kennt keine
 // Update-Meldung), aktiviert sich der neue SW einmalig sofort.
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const CACHE = 'pixelhabits-' + VERSION;
 const FONTS = 'pixelhabits-fonts';
 
@@ -19,6 +19,7 @@ const SHELL = [
   'style.css',
   'app.js',
   'manifest.webmanifest',
+  'fonts/jersey-25.woff2',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
