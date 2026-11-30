@@ -342,6 +342,31 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }
 .mini .none { opacity: .25; }
 .mini .paused { background: repeating-linear-gradient(-45deg, var(--muted) 0 1px, var(--soft) 1px 4px); border-color: var(--muted); }
 
+/* Statistik: Zeitraum, Trends, Linien-Chart */
+.spanrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -6px 0 16px; }
+.trend { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 5px; font-size: 13px; line-height: 1.3; vertical-align: middle; white-space: nowrap; border: 2px solid currentColor; }
+.trend .px { width: 8px; }
+.tv .trend { position: relative; top: -3px; }
+.trend.good { color: var(--ok); }
+.trend.bad { color: var(--miss); }
+.trend.neu { color: var(--muted); }
+.tbl .trend { margin-left: 0; }
+.ok-t { color: var(--ok); }
+.ok-t .px, .miss-t .px { display: inline-block; width: 10px; vertical-align: -1px; }
+.cols.dense { gap: 1px; }
+.chart.line .col:hover { background: color-mix(in srgb, var(--muted) 18%, transparent); }
+.lsvg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lsvg .soll { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 6 5; }
+.lsvg .ist { fill: none; stroke: var(--c); stroke-width: 3; stroke-linejoin: miter; }
+.lsvg .area { fill: color-mix(in srgb, var(--c) 18%, transparent); }
+.gl.goal { border-top: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); }
+.ldot { position: absolute; width: 10px; height: 10px; margin: 0 0 -5px -5px; background: var(--c); border: 2px solid var(--line); pointer-events: none; }
+.hlegend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.hlegend .hx { width: 12px; height: 12px; }
+.hlegend span { margin: 0 4px; }
+.chhint { margin: -6px 0 14px; }
+.card-h h3 .namecell { gap: 8px; }
+
 /* ==========================================================
    Modal, Tooltip, Toast
    ========================================================== */

@@ -3,7 +3,7 @@
    Pixel Habits – alles lokal im Browser (localStorage)
    ========================================================== */
 
-const APP_VERSION = '1.3.0'; // muss zu VERSION in sw.js passen
+const APP_VERSION = '1.4.0'; // muss zu VERSION in sw.js passen
 const LS_KEY = 'pixelhabits.v1';
 const COLORS = ['#4caf6d', '#3f8fd8', '#e8913a', '#d75f93', '#8a6bd8', '#2fa79c', '#d6ad2b', '#7c8798'];
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -30,6 +30,9 @@ const ICON = {
   up: pix(['..#..', '.###.', '#####', '..#..', '..#..']),
   down: pix(['..#..', '..#..', '#####', '.###.', '..#..']),
   edit: pix(['....##', '...#.#', '..#.#.', '.#.#..', '##.#..', '###...']),
+  tup: pix(['..#..', '.###.', '#####']),
+  tdown: pix(['#####', '.###.', '..#..']),
+  tflat: pix(['#####', '#####']),
   pause: pix(['##.##', '##.##', '##.##', '##.##', '##.##']),
   heart: pix(['.##...##.', '####.####', '#########', '#########', '.#######.', '..#####..', '...###...', '....#....']),
 };
@@ -105,10 +108,10 @@ const ui = {
   page: ['tracker', 'counter', 'challenges', 'stats'].includes(S.ui.page) ? S.ui.page : 'tracker',
   sel: S.ui.sel || 'overview',
   week: thisMonday(),
-  range: { habit: 1, counter: 1 },
+  span: ['4w', '3m', '1y', 'all'].includes(S.ui.span) ? S.ui.span : '3m',
   centerStrip: true, stripScroll: null, slide: null, swipedAt: 0,
 };
-function persistUi() { S.ui = { page: ui.page, sel: ui.sel }; save(); }
+function persistUi() { S.ui = { page: ui.page, sel: ui.sel, span: ui.span }; save(); }
 
 /* ---------- Habit-Logik ---------- */
 const isDone = (h, k) => !!(S.done[h.id] && S.done[h.id][k]);
@@ -333,19 +336,132 @@ function renderCounters() {
 }
 
 /* ---------- Seite 3: Statistik ---------- */
-const tile = (v, l, s) => `<div class="tile"><div class="tv">${v}</div><div class="tl">${l}</div>${s ? `<div class="ts">${s}</div>` : ''}</div>`;
-const rangeSeg = (kind, labels) => `<div class="seg">${labels.map((l, i) => `<button type="button" data-act="range" data-kind="${kind}" data-v="${i}" class="${ui.range[kind] === i ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+const SPANS = [['4w', '4 Wo.'], ['3m', '3 Mon.'], ['1y', '12 Mon.'], ['all', 'Gesamt']];
+const SPAN_TXT = { '4w': '4 Wochen', '3m': '3 Monate', '1y': '12 Monate', all: 'Gesamt' };
+const SPAN_PREV = { '4w': 'den 4 Wochen davor', '3m': 'den 3 Monaten davor', '1y': 'den 12 Monaten davor' };
+const minK = (a, b) => (a < b ? a : b), maxK = (a, b) => (a > b ? a : b);
+
+const tile = (v, l, s, tr = '') => `<div class="tile"><div class="tv">${v}${tr}</div><div class="tl">${l}</div>${s ? `<div class="ts">${s}</div>` : ''}</div>`;
 const chip = (sel, name, color) => `<button class="chip ${ui.sel === sel ? 'on' : ''}" data-act="sel" data-sel="${sel}" style="--c:${color}"><i></i>${esc(name)}</button>`;
+
+/** Trendpfeil. good: true = hoch ist gut, null = neutral */
+function trendTag(diff, txt, good = true) {
+  if (diff == null || !Number.isFinite(diff)) return '';
+  const dir = Math.abs(diff) < 1e-9 ? 'flat' : diff > 0 ? 'up' : 'down';
+  const cls = dir === 'flat' || good == null ? 'neu' : (dir === 'up') === good ? 'good' : 'bad';
+  return `<span class="trend ${cls}" data-tip="${esc(`ggü. ${SPAN_PREV[ui.span] || 'davor'}`)}">${ICON['t' + dir]}${txt}</span>`;
+}
+const sign = n => (n > 0 ? '+' : n < 0 ? '−' : '±');
+/** Unterschied zweier Quoten (0–1) in Prozentpunkten */
+function trendPts(now, prev, good = true) {
+  if (now == null || prev == null) return '';
+  const d = Math.round((now - prev) * 100);
+  return trendTag(d, `${sign(d)}${Math.abs(d)} Pkt.`, good);
+}
+/** Relative Veränderung in % */
+function trendRel(now, prev, good = true) {
+  if (now == null || prev == null || !prev) return '';
+  const d = Math.round((now / prev - 1) * 100);
+  return trendTag(d, `${sign(d)}${Math.abs(d)} %`, good);
+}
+
+function earliestKey() {
+  let e = todayKey();
+  S.habits.forEach(h => { e = minK(e, h.created); });
+  S.counters.forEach(c => { e = minK(e, c.created); });
+  S.challenges.forEach(c => { e = minK(e, c.start); });
+  return e;
+}
+/** Gewählter Zeitraum: n Wochen bis inkl. der aktuellen Woche, plus gleich langer Zeitraum davor */
+function period() {
+  const cm = parse(thisMonday());
+  const weeks = ui.span === '4w' ? 4 : ui.span === '3m' ? 13 : ui.span === '1y' ? 52
+    : Math.max(4, Math.floor(daysBetween(key(mondayOf(parse(earliestKey()))), key(cm)) / 7) + 1);
+  const from = key(addDays(cm, -7 * (weeks - 1)));
+  return {
+    from, to: todayKey(), weeks, monthly: weeks > 13,
+    prevFrom: ui.span === 'all' ? null : key(addDays(parse(from), -7 * weeks)),
+    prevTo: key(addDays(parse(from), -1)),
+  };
+}
+/** Balken-Gruppen für den Zeitraum: Tage, Wochen oder Monate */
+function buckets(P, daily = false) {
+  const out = [], today = todayKey();
+  if (daily) {
+    for (let d = parse(P.from); key(d) <= today; d = addDays(d, 1)) {
+      const k = key(d);
+      out.push({ from: k, to: k, label: `${d.getDate()}.${d.getMonth() + 1}.`, tip: fmtDate(k), cur: k === today });
+    }
+  } else if (!P.monthly) {
+    for (let m = parse(P.from); key(m) <= today; m = addDays(m, 7)) {
+      const k = key(m);
+      out.push({ from: k, to: key(addDays(m, 6)), label: 'KW' + isoWeek(m), tip: `KW ${isoWeek(m)}`, cur: k === thisMonday() });
+    }
+  } else {
+    const f = parse(P.from);
+    for (let d = new Date(f.getFullYear(), f.getMonth(), 1); key(d) <= today; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      const e = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+      out.push({
+        from: maxK(key(d), P.from), to: key(e), cur: key(e) >= today,
+        label: MONTHS[d.getMonth()] + (d.getMonth() === 0 ? ` ’${String(d.getFullYear()).slice(2)}` : ''),
+        tip: `${MONTHS[d.getMonth()]} ${d.getFullYear()}`,
+      });
+    }
+  }
+  return out;
+}
+/** Montage (Wochenstarts) im Bereich a..b, höchstens bis zur aktuellen Woche */
+function mondaysIn(a, b) {
+  const out = [], cm = thisMonday();
+  for (let m = mondayOf(parse(a)); key(m) <= minK(b, cm); m = addDays(m, 7)) if (key(m) >= a) out.push(key(m));
+  return out;
+}
+/** Anzahl Tage im Bereich a..b, an denen etwas gezählt werden kann (ab from, bis heute) */
+function daysIn(a, b, from) {
+  const s = maxK(a, from), e = minK(b, todayKey());
+  return s > e ? 0 : daysBetween(s, e) + 1;
+}
+/** Wochen-Auswertung eines Habits im Bereich (Wochen nach ihrem Montag zugeordnet) */
+function habitRange(h, a, b) {
+  let ok = 0, closed = 0, done = 0, target = 0, open = false;
+  for (const m of mondaysIn(a, b)) {
+    const e = weekEval(h, parse(m));
+    if (!rated(e)) continue;
+    if (e.state === 'ok') ok++;
+    if (e.state === 'ok' || e.state === 'fail') closed++;
+    if (e.state === 'open') open = true;
+    done += e.done; target += e.target;
+  }
+  return { ok, closed, rate: closed ? ok / closed : null, done, target, open };
+}
+/** Erledigte Tage pro aktivem (nicht pausiertem) Tag im Bereich */
+function habitDaily(h, a, b) {
+  let act = 0, done = 0;
+  const s = maxK(a, h.created), e = minK(b, todayKey());
+  for (let d = parse(s); key(d) <= e; d = addDays(d, 1)) {
+    const k = key(d);
+    if (isDone(h, k)) done++;
+    if (!isPaused(h, k)) act++;
+  }
+  return { done, act, perDay: act ? done / act : null };
+}
 
 function renderStats() {
   const chips = [`<button class="chip ${ui.sel === 'overview' ? 'on' : ''}" data-act="sel" data-sel="overview">Übersicht</button>`];
   if (S.habits.length) chips.push('<span class="grp">Habits</span>', ...S.habits.map(h => chip('h:' + h.id, h.name, h.color)));
   if (S.counters.length) chips.push('<span class="grp">Zähler</span>', ...S.counters.map(c => chip('c:' + c.id, c.name, c.color)));
-  let body = null;
+  const chs = S.challenges.slice().sort((a, b) => (a.start > b.start ? -1 : 1));
+  if (chs.length) chips.push('<span class="grp">Challenges</span>', ...chs.map(c => chip('ch:' + c.id, c.name, 'var(--accent)')));
+  let body = null, spanned = true;
   if (ui.sel.startsWith('h:')) { const h = S.habits.find(x => x.id === ui.sel.slice(2)); if (h) body = statsHabit(h); }
   else if (ui.sel.startsWith('c:')) { const c = S.counters.find(x => x.id === ui.sel.slice(2)); if (c) body = statsCounter(c); }
+  else if (ui.sel.startsWith('ch:')) { const c = S.challenges.find(x => x.id === ui.sel.slice(3)); if (c) { body = statsChallenge(c); spanned = false; } }
   if (!body) { ui.sel = 'overview'; body = statsOverview(); chips[0] = chips[0].replace('class="chip "', 'class="chip on"'); }
-  return `<section class="selrow">${chips.join('')}</section>${body}`;
+  const nothing = !S.habits.length && !S.counters.length && !S.challenges.length;
+  const spanRow = spanned && !nothing ? `<div class="spanrow"><span class="ts">Zeitraum</span><div class="seg">${SPANS.map(([v, l]) =>
+    `<button type="button" data-act="span" data-v="${v}" class="${ui.span === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${ui.span !== 'all' ? `<span class="ts">Pfeile: Vergleich mit ${SPAN_PREV[ui.span]}</span>` : ''}</div>` : '';
+  return `<section class="selrow">${chips.join('')}</section>${spanRow}${body}`;
 }
 
 function niceMax(m) {
@@ -353,13 +469,13 @@ function niceMax(m) {
   const p = 10 ** Math.floor(Math.log10(m)), f = m / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
+const xEvery = n => (n <= 8 ? 1 : n <= 14 ? 2 : Math.ceil(n / 7));
 
 /** Einfaches Balkendiagramm. items: [{label, value, target?, cls?, tip}] */
 function barChart({ items, max, color, unit = '' }) {
   const m = max ?? niceMax(Math.max(1, ...items.map(i => Math.max(i.value, i.target || 0))));
   const ticks = Number.isInteger(m / 2) ? [0, m / 2, m] : [0, m];
-  const n = items.length;
-  const every = n <= 8 ? 1 : n <= 14 ? 2 : Math.ceil(n / 7);
+  const n = items.length, every = xEvery(n);
   const cols = items.map(it => {
     const h = it.value / m * 100;
     const gapCls = it.cls === 'fail' ? 'g-fail' : it.cls === 'open' ? 'g-open' : '';
@@ -368,13 +484,42 @@ function barChart({ items, max, color, unit = '' }) {
   }).join('');
   return `<div class="chart" style="--c:${color}">
     <div class="yax">${ticks.map(t => `<span style="bottom:${t / m * 100}%">${fmtNum(t)}${unit}</span>`).join('')}</div>
-    <div class="plot">${ticks.slice(1).map(t => `<i class="gl" style="bottom:${t / m * 100}%"></i>`).join('')}<div class="cols">${cols}</div></div>
+    <div class="plot">${ticks.slice(1).map(t => `<i class="gl" style="bottom:${t / m * 100}%"></i>`).join('')}<div class="cols ${n > 30 ? 'dense' : ''}">${cols}</div></div>
     <div class="xax">${items.map((it, i) => `<span>${(n - 1 - i) % every === 0 ? esc(it.label) : ''}</span>`).join('')}</div>
   </div>`;
 }
 
+/** Kumulierte Linie (Ist) gegen gleichmäßiges Tempo (Soll) – für Challenge-Ziele */
+function lineChart({ days, vals, dayNo, target, color, unit }) {
+  const N = days.length;
+  const cums = [];
+  vals.reduce((s, v, i) => (cums[i] = s + v), 0);
+  const done = dayNo ? cums[dayNo - 1] : 0;
+  const top = Math.max(target, done) * 1.1 || 1;
+  const y = v => (100 - v / top * 100).toFixed(2);
+  const ist = ['0,100', ...cums.slice(0, dayNo).map((c, i) => `${i + 1},${y(c)}`)].join(' ');
+  const every = xEvery(N);
+  const cols = days.map((k, i) => {
+    const soll = target * (i + 1) / N;
+    const tip = i >= dayNo ? `${fmtDate(k)} · noch offen · Soll ${amt(Math.round(soll * 10) / 10, unit)}`
+      : `${fmtDate(k)} · +${amt(vals[i], unit)} · gesamt ${amt(cums[i], unit)} · Soll ${amt(Math.round(soll * 10) / 10, unit)}`;
+    return `<div class="col" data-tip="${esc(tip)}"></div>`;
+  }).join('');
+  return `<div class="chart line" style="--c:${color}">
+    <div class="yax"><span style="bottom:0%">0</span><span style="bottom:${target / top * 100}%">${fmtNum(target)}</span></div>
+    <div class="plot"><i class="gl goal" style="bottom:${target / top * 100}%"></i>
+      <svg class="lsvg" viewBox="0 0 ${N} 100" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="0" y1="100" x2="${N}" y2="${y(target)}" class="soll" vector-effect="non-scaling-stroke"/>
+        ${dayNo ? `<polygon points="${ist} ${dayNo},100" class="area"/><polyline points="${ist}" class="ist" vector-effect="non-scaling-stroke"/>` : ''}
+      </svg>
+      ${dayNo ? `<i class="ldot" style="left:${dayNo / N * 100}%;bottom:${done / top * 100}%"></i>` : ''}
+      <div class="cols">${cols}</div></div>
+    <div class="xax">${days.map((k, i) => { const d = parse(k); return `<span>${(N - 1 - i) % every === 0 ? (N <= 7 ? DAYS[(d.getDay() + 6) % 7] : `${d.getDate()}.${d.getMonth() + 1}.`) : ''}</span>`; }).join('')}</div>
+  </div>`;
+}
+
 /** Kalender-Heatmap der letzten nWeeks Wochen. cellOf(k) -> {lvl 0-4, cls, tip} */
-function heatmap({ nWeeks, color, cellOf }) {
+function heatmap({ nWeeks, color, cellOf, legend }) {
   const cm = parse(thisMonday()), today = todayKey();
   const start = addDays(cm, -7 * (nWeeks - 1));
   let months = '', cells = '', prev = -1;
@@ -391,138 +536,213 @@ function heatmap({ nWeeks, color, cellOf }) {
   }
   return `<div class="heat" style="--c:${color}">
     <div class="hdays"><span></span><span>Mo</span><span></span><span>Mi</span><span></span><span>Fr</span><span></span><span>So</span></div>
-    <div class="hscroll"><div class="hmonths">${months}</div><div class="hcells">${cells}</div></div></div>`;
+    <div class="hscroll"><div class="hmonths">${months}</div><div class="hcells">${cells}</div></div></div>
+    ${legend ? `<div class="hlegend" style="--c:${color}"><span>${legend[0]}</span><i class="hx l0"></i><i class="hx l1"></i><i class="hx l2"></i><i class="hx l3"></i><i class="hx l4"></i><span>${legend[1]}</span></div>` : ''}`;
+}
+
+function challengeSummary(c) {
+  const today = todayKey(), end = chEnd(c), N = c.days;
+  const started = c.start <= today, over = end < today;
+  const dayNo = over ? N : started ? daysBetween(c.start, today) + 1 : 0;
+  let sum = 0, reached = 0;
+  c.goals.forEach(g => { const d = goalDone(c, g); sum += Math.min(1, d / g.target); if (d >= g.target) reached++; });
+  return { N, dayNo, started, over, end, reached, pct: c.goals.length ? Math.round(sum / c.goals.length * 100) : 0 };
 }
 
 function statsOverview() {
-  if (!S.habits.length && !S.counters.length) {
+  if (!S.habits.length && !S.counters.length && !S.challenges.length) {
     return `<section class="panel empty"><div class="art">${ICON.heart}</div><h2>Noch nichts auszuwerten</h2>
-      <p>Leg Habits oder Zähler an – hier erscheinen dann deine Statistiken.</p></section>`;
+      <p>Leg Habits, Zähler oder Challenges an – hier erscheinen dann deine Statistiken.</p></section>`;
   }
-  const cm = parse(thisMonday());
+  const P = period(), cm = parse(thisMonday()), today = todayKey();
   let html = '';
   if (S.habits.length) {
-    const items = [];
-    let sumOk = 0, sumClosed = 0;
-    for (let i = 11; i >= 0; i--) {
-      const m = addDays(cm, -7 * i);
-      const evs = S.habits.map(h => weekEval(h, m)).filter(rated);
-      const ok = evs.filter(e => e.state === 'ok').length;
-      sumOk += ok;
-      sumClosed += evs.filter(e => e.state === 'ok' || e.state === 'fail').length;
-      const pct = evs.length ? Math.round(ok / evs.length * 100) : 0;
-      items.push({ label: 'KW' + isoWeek(m), value: pct, cls: i === 0 ? 'cur' : '', tip: `KW ${isoWeek(m)}: ${ok} von ${evs.length} Habits erfüllt (${pct} %)${i === 0 ? ' · läuft noch' : ''}` });
-    }
+    const agg = (a, b) => S.habits.reduce((s, h) => {
+      const r = habitRange(h, a, b), d = habitDaily(h, a, b);
+      s.ok += r.ok; s.closed += r.closed; s.done += d.done; s.act += d.act; return s;
+    }, { ok: 0, closed: 0, done: 0, act: 0 });
+    const cur = agg(P.from, P.to), prev = P.prevFrom ? agg(P.prevFrom, P.prevTo) : null;
+    const rate = cur.closed ? cur.ok / cur.closed : null, prate = prev && prev.closed ? prev.ok / prev.closed : null;
+    const items = buckets(P).map(bk => {
+      let ok = 0, n = 0;
+      for (const h of S.habits) for (const m of mondaysIn(bk.from, bk.to)) {
+        const e = weekEval(h, parse(m));
+        if (rated(e)) { n++; if (e.state === 'ok') ok++; }
+      }
+      const pct = n ? Math.round(ok / n * 100) : 0;
+      return { label: bk.label, value: pct, cls: bk.cur ? 'cur' : '', tip: `${bk.tip}: ${ok} von ${n} ${P.monthly ? 'Habit-Wochen' : 'Habits'} erfüllt (${pct} %)${bk.cur ? ' · läuft noch' : ''}` };
+    });
     const nowEv = S.habits.map(h => weekEval(h, cm)).filter(rated);
-    const stats = S.habits.map(h => ({ h, st: habitStats(h) }));
-    const bestStreak = stats.reduce((a, b) => (b.st.cur > a.st.cur ? b : a), stats[0]);
-    const cTotalToday = S.counters.reduce((s, c) => s + cnt(c, todayKey()), 0);
+    const stats = S.habits.map(h => ({ h, st: habitStats(h), r: habitRange(h, P.from, P.to), pr: P.prevFrom ? habitRange(h, P.prevFrom, P.prevTo) : null }));
+    const best = stats.reduce((a, b) => (b.st.cur > a.st.cur ? b : a), stats[0]);
+    const heat = heatmap({
+      nWeeks: 52, color: 'var(--accent)', legend: ['wenig', 'alles'], cellOf: k => {
+        const act = S.habits.filter(h => h.created <= k && !isPaused(h, k));
+        const d = act.filter(h => isDone(h, k)).length, n = act.length;
+        return {
+          lvl: !n || !d ? 0 : d === n ? 4 : Math.min(3, Math.ceil(d / n * 3)), cls: n ? '' : 'pre',
+          tip: n ? `${fmtDate(k)} · ${d} von ${n} Habits erledigt` : `${fmtDate(k)} · keine Habits`,
+        };
+      },
+    });
     html += `<div class="tiles">
+      ${tile(rate == null ? '–' : Math.round(rate * 100) + ' %', 'Erfüllungsquote', `${cur.ok} von ${cur.closed} Habit-Wochen`, trendPts(rate, prate))}
+      ${tile(cur.done, 'Erledigt', cur.act ? `im Schnitt ${fmtNum(cur.done / cur.act * 7)} pro Habit & Woche` : '', trendRel(cur.act ? cur.done / cur.act : null, prev && prev.act ? prev.done / prev.act : null))}
       ${tile(`${nowEv.filter(e => e.state === 'ok').length}/${nowEv.length}`, 'Diese Woche', 'Habits erfüllt')}
-      ${tile(sumClosed ? Math.round(sumOk / sumClosed * 100) + ' %' : '–', 'Quote 12 Wochen', 'aller Habit-Wochen')}
-      ${tile(bestStreak.st.cur, 'Beste Serie', bestStreak.st.cur ? esc(bestStreak.h.name) : 'Wochen am Stück')}
-      ${S.counters.length ? tile(fmtNum(cTotalToday), 'Zähler heute', 'Klicks gesamt') : ''}
+      ${tile(best.st.cur, 'Beste Serie', best.st.cur ? esc(best.h.name) : 'Wochen am Stück')}
     </div>
-    <section class="panel"><div class="card-h"><h3>Anteil erfüllter Habits pro Woche</h3><span class="ts">letzte 12 Wochen</span></div>
+    <section class="panel"><div class="card-h"><h3>Anteil erfüllter Habits pro ${P.monthly ? 'Monat' : 'Woche'}</h3><span class="ts">${SPAN_TXT[ui.span]}</span></div>
       ${barChart({ items, max: 100, color: 'var(--accent)', unit: ' %' })}</section>
+    <section class="panel"><div class="card-h"><h3>Jahresübersicht</h3><span class="ts">Anteil erledigter Habits pro Tag</span></div>${heat}</section>
     <section class="panel"><div class="card-h"><h3>Habits</h3><span class="ts">Zeile antippen für Details</span></div>
-      <div class="tblwrap"><table class="tbl"><thead><tr><th>Habit</th><th>Ziel</th><th class="num">Quote</th><th class="num">Serie</th><th>Letzte 8 Wochen</th></tr></thead><tbody>
-      ${stats.map(({ h, st }) => {
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Habit</th><th>Ziel</th><th class="num">Quote</th><th>Trend</th><th class="num">Serie</th><th>Letzte 8 Wochen</th></tr></thead><tbody>
+      ${stats.map(({ h, st, r, pr }) => {
         const mini = Array.from({ length: 8 }, (_, i) => `<i class="${weekEval(h, addDays(cm, -7 * (7 - i))).state}"></i>`).join('');
         return `<tr data-act="sel" data-sel="h:${h.id}"><td><span class="namecell" style="--c:${h.color}"><i></i>${esc(h.name)}</span></td>
-          <td>${pausedNow(h) ? `${ICON.pause} pausiert` : freqLabel(h.target)}</td><td class="num">${st.rate == null ? '–' : Math.round(st.rate * 100) + ' %'}</td><td class="num">${st.cur}</td><td><span class="mini">${mini}</span></td></tr>`;
+          <td>${pausedNow(h) ? `${ICON.pause} pausiert` : freqLabel(h.target)}</td><td class="num">${r.rate == null ? '–' : Math.round(r.rate * 100) + ' %'}</td>
+          <td>${trendPts(r.rate, pr && pr.rate)}</td><td class="num">${st.cur}</td><td><span class="mini">${mini}</span></td></tr>`;
       }).join('')}</tbody></table></div></section>`;
   }
   if (S.counters.length) {
-    html += `<section class="panel"><div class="card-h"><h3>Zähler</h3></div>
-      <div class="tblwrap"><table class="tbl"><thead><tr><th>Zähler</th><th class="num">Heute</th><th class="num">Woche</th><th class="num">Gesamt</th></tr></thead><tbody>
-      ${S.counters.map(c => { const t = counterTotals(c); return `<tr data-act="sel" data-sel="c:${c.id}"><td><span class="namecell" style="--c:${c.color}"><i></i>${esc(c.name)}</span></td>
-        <td class="num">${fmtNum(t.today)}</td><td class="num">${fmtNum(t.week)}</td><td class="num">${fmtNum(t.total)}</td></tr>`; }).join('')}
+    html += `<section class="panel"><div class="card-h"><h3>Zähler</h3><span class="ts">${SPAN_TXT[ui.span]}</span></div>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Zähler</th><th class="num">Heute</th><th class="num">pro Tag</th><th>Trend</th><th class="num">Summe</th></tr></thead><tbody>
+      ${S.counters.map(c => {
+        const s = counterSum(c, P.from, P.to), dn = daysIn(P.from, P.to, c.created);
+        const ps = P.prevFrom ? counterSum(c, P.prevFrom, P.prevTo) : 0, pd = P.prevFrom ? daysIn(P.prevFrom, P.prevTo, c.created) : 0;
+        return `<tr data-act="sel" data-sel="c:${c.id}"><td><span class="namecell" style="--c:${c.color}"><i></i>${esc(c.name)}</span></td>
+        <td class="num">${fmtNum(cnt(c, today))}</td><td class="num">${dn ? fmtNum(s / dn) : '–'}</td>
+        <td>${trendRel(dn ? s / dn : null, pd ? ps / pd : null, null)}</td><td class="num">${fmtNum(s)}</td></tr>`;
+      }).join('')}
       </tbody></table></div></section>`;
+  }
+  if (S.challenges.length) {
+    const chs = S.challenges.slice().sort((a, b) => (a.start > b.start ? -1 : 1));
+    html += `<section class="panel"><div class="card-h"><h3>Challenges</h3><span class="ts">Zeile antippen für Details</span></div>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Challenge</th><th>Zeitraum</th><th>Stand</th><th class="num">Ziele</th><th class="num">Fortschritt</th></tr></thead><tbody>
+      ${chs.map(c => {
+        const s = challengeSummary(c);
+        const st = s.over ? (s.reached === c.goals.length ? `<b class="ok-t">${ICON.check} geschafft</b>` : 'beendet') : s.started ? `Tag ${s.dayNo}/${s.N}` : 'geplant';
+        return `<tr data-act="sel" data-sel="ch:${c.id}"><td><span class="namecell" style="--c:var(--accent)"><i></i>${esc(c.name)}</span></td>
+          <td>${fmtDay(parse(c.start))} – ${fmtDay(parse(s.end))}</td><td>${st}</td>
+          <td class="num">${s.reached}/${c.goals.length}</td><td class="num">${s.pct} %</td></tr>`;
+      }).join('')}</tbody></table></div></section>`;
   }
   return html;
 }
 
 function statsHabit(h) {
-  const st = habitStats(h), cm = parse(thisMonday()), today = todayKey();
-  const n = [8, 12, 26][ui.range.habit];
+  const st = habitStats(h), P = period(), today = todayKey();
+  const r = habitRange(h, P.from, P.to), pr = P.prevFrom ? habitRange(h, P.prevFrom, P.prevTo) : null;
+  const d = habitDaily(h, P.from, P.to), pd = P.prevFrom ? habitDaily(h, P.prevFrom, P.prevTo) : null;
   const txt = { ok: 'erfüllt', fail: 'verfehlt', open: 'läuft noch', none: 'noch nicht angelegt', future: '', paused: 'pausiert' };
-  const items = [];
-  for (let i = n - 1; i >= 0; i--) {
-    const m = addDays(cm, -7 * i), ev = weekEval(h, m), kw = isoWeek(m);
-    items.push({
-      label: 'KW' + kw, value: ev.done, target: ev.target, cls: ev.state,
-      tip: ev.state === 'none' || ev.state === 'paused' ? `KW ${kw} · ${txt[ev.state]}` : `KW ${kw} · ${ev.done}/${ev.target} · ${txt[ev.state]}${ev.state === 'fail' ? ` (−${ev.missing})` : ''}`,
-    });
-  }
-  const wdItems = st.wd.map((v, i) => ({ label: DAYS[i], value: v, tip: `${DAYS[i]}: ${v}× erledigt` }));
-  const heat = heatmap({
-    nWeeks: 26, color: h.color, cellOf: k => {
-      const d = isDone(h, k), p = isPaused(h, k), miss = !d && !p && h.target >= 7 && k < today && k >= h.created;
+  const items = buckets(P).map(bk => {
+    if (!P.monthly) {
+      const ev = weekEval(h, parse(bk.from));
       return {
-        lvl: d ? 4 : 0, cls: miss ? 'miss' : k < h.created ? 'pre' : p && !d ? 'paused' : '',
-        tip: `${fmtDate(k)} · ${d ? 'erledigt' : miss ? 'verpasst' : p ? 'pausiert' : '–'}`,
+        label: bk.label, value: ev.done, target: ev.target, cls: ev.state,
+        tip: ev.state === 'none' || ev.state === 'paused' ? `${bk.tip} · ${txt[ev.state]}` : `${bk.tip} · ${ev.done}/${ev.target} · ${txt[ev.state]}${ev.state === 'fail' ? ` (−${ev.missing})` : ''}`,
+      };
+    }
+    const m = habitRange(h, bk.from, bk.to);
+    const cls = !m.target ? '' : m.done >= m.target ? 'ok' : m.open ? 'open' : 'fail';
+    return {
+      label: bk.label, value: m.done, target: m.target, cls,
+      tip: m.target ? `${bk.tip} · ${m.done}× erledigt · Ziel ${m.target}× · ${m.ok} von ${m.closed} Wochen erfüllt` : `${bk.tip} · –`,
+    };
+  });
+  const wd = [0, 0, 0, 0, 0, 0, 0];
+  Object.keys(S.done[h.id] || {}).filter(k => k >= P.from && k <= P.to).forEach(k => wd[(parse(k).getDay() + 6) % 7]++);
+  const wdItems = wd.map((v, i) => ({ label: DAYS[i], value: v, tip: `${DAYS[i]}: ${v}× erledigt` }));
+  const heat = heatmap({
+    nWeeks: 52, color: h.color, cellOf: k => {
+      const dn = isDone(h, k), p = isPaused(h, k), miss = !dn && !p && h.target >= 7 && k < today && k >= h.created;
+      return {
+        lvl: dn ? 4 : 0, cls: miss ? 'miss' : k < h.created ? 'pre' : p && !dn ? 'paused' : '',
+        tip: `${fmtDate(k)} · ${dn ? 'erledigt' : miss ? 'verpasst' : p ? 'pausiert' : '–'}`,
       };
     },
   });
   return `<div class="tiles">
-      ${tile(st.rate == null ? '–' : Math.round(st.rate * 100) + ' %', 'Erfüllungsquote', `${st.ok} von ${st.closedN} Wochen`)}
+      ${tile(r.rate == null ? '–' : Math.round(r.rate * 100) + ' %', 'Erfüllungsquote', `${r.ok} von ${r.closed} Wochen`, trendPts(r.rate, pr && pr.rate))}
+      ${tile(d.done, 'Erledigt', pausedNow(h) ? 'aktuell pausiert' : 'Ziel: ' + freqLabel(h.target), trendRel(d.perDay, pd && pd.perDay))}
       ${tile(st.cur, 'Aktuelle Serie', st.cur === 1 ? 'Woche erfüllt' : 'Wochen in Folge erfüllt')}
       ${tile(st.best, 'Rekord-Serie', 'Wochen am Stück')}
-      ${tile(st.total, 'Gesamt erledigt', pausedNow(h) ? 'aktuell pausiert' : 'Ziel: ' + freqLabel(h.target))}
     </div>
-    <section class="panel"><div class="card-h"><h3>Wochen-Verlauf</h3>${rangeSeg('habit', ['8 Wo.', '12 Wo.', '26 Wo.'])}</div>
-      ${barChart({ items, max: 7, color: h.color })}
+    <section class="panel"><div class="card-h"><h3>Verlauf pro ${P.monthly ? 'Monat' : 'Woche'}</h3><span class="ts">${SPAN_TXT[ui.span]}</span></div>
+      ${barChart({ items, max: P.monthly ? undefined : 7, color: h.color })}
       <div class="clegend"><span><i class="lb" style="background:${h.color}"></i>erledigt</span><span><i class="lb g-fail"></i>fehlt zum Ziel</span><span><i class="lb g-open"></i>noch offen</span></div>
     </section>
-    <div class="two">
-      <section class="panel"><div class="card-h"><h3>Kalender</h3><span class="ts">letzte 26 Wochen</span></div>${heat}</section>
-      <section class="panel"><div class="card-h"><h3>Nach Wochentag</h3><span class="ts">wie oft erledigt</span></div>${barChart({ items: wdItems, color: h.color })}</section>
-    </div>`;
+    <section class="panel"><div class="card-h"><h3>Kalender</h3><span class="ts">letzte 12 Monate</span></div>${heat}</section>
+    <section class="panel"><div class="card-h"><h3>Nach Wochentag</h3><span class="ts">wie oft erledigt · ${SPAN_TXT[ui.span]}</span></div>${barChart({ items: wdItems, color: h.color })}</section>`;
+}
+
+function counterSum(c, a, b) {
+  return Object.entries(S.counts[c.id] || {}).reduce((s, [k, v]) => (k >= a && k <= b ? s + v : s), 0);
 }
 
 function statsCounter(c) {
-  const t = counterTotals(c), today = todayKey(), m = S.counts[c.id] || {};
-  const span = Math.max(1, daysBetween(c.created, today) + 1);
-  const r = ui.range.counter, items = [];
-  if (r < 2) {
-    const n = r === 0 ? 14 : 30;
-    for (let i = n - 1; i >= 0; i--) {
-      const d = addDays(parse(today), -i), k = key(d), v = m[k] || 0;
-      items.push({ label: `${d.getDate()}.${d.getMonth() + 1}.`, value: v, cls: i === 0 ? 'cur' : '', tip: `${fmtDate(k)}: ${fmtNum(v)}` });
-    }
-  } else {
-    const cm = parse(thisMonday());
-    for (let i = 11; i >= 0; i--) {
-      const mo = addDays(cm, -7 * i);
-      let s = 0;
-      for (let j = 0; j < 7; j++) s += m[key(addDays(mo, j))] || 0;
-      items.push({ label: 'KW' + isoWeek(mo), value: s, cls: i === 0 ? 'cur' : '', tip: `KW ${isoWeek(mo)}: ${fmtNum(s)}` });
-    }
-  }
+  const t = counterTotals(c), today = todayKey(), m = S.counts[c.id] || {}, P = period();
+  const sum = counterSum(c, P.from, P.to), dn = daysIn(P.from, P.to, c.created);
+  const psum = P.prevFrom ? counterSum(c, P.prevFrom, P.prevTo) : 0, pdn = P.prevFrom ? daysIn(P.prevFrom, P.prevTo, c.created) : 0;
+  const avg = dn ? sum / dn : null, pavg = pdn ? psum / pdn : null;
+  const daily = P.weeks <= 4;
+  const items = buckets(P, daily).map(bk => {
+    const v = counterSum(c, bk.from, bk.to);
+    return { label: bk.label, value: v, cls: bk.cur ? 'cur' : '', tip: `${bk.tip}: ${fmtNum(v)}${bk.cur && !daily ? ' · läuft noch' : ''}` };
+  });
   const wsum = [0, 0, 0, 0, 0, 0, 0], wcnt = [0, 0, 0, 0, 0, 0, 0];
-  for (let d = parse(c.created); key(d) <= today; d = addDays(d, 1)) { const i = (d.getDay() + 6) % 7; wcnt[i]++; wsum[i] += m[key(d)] || 0; }
-  const wd = wsum.map((s, i) => { const avg = wcnt[i] ? Math.round(s / wcnt[i] * 10) / 10 : 0; return { label: DAYS[i], value: avg, tip: `${DAYS[i]}: Ø ${fmtNum(avg)} (${wcnt[i]} Tage)` }; });
+  for (let d = parse(maxK(P.from, c.created)); key(d) <= today; d = addDays(d, 1)) { const i = (d.getDay() + 6) % 7; wcnt[i]++; wsum[i] += m[key(d)] || 0; }
+  const wd = wsum.map((s, i) => { const a = wcnt[i] ? Math.round(s / wcnt[i] * 10) / 10 : 0; return { label: DAYS[i], value: a, tip: `${DAYS[i]}: im Schnitt ${fmtNum(a)} (${wcnt[i]} Tage)` }; });
   const max = Math.max(1, ...Object.values(m));
   const heat = heatmap({
-    nWeeks: 26, color: c.color, cellOf: k => {
+    nWeeks: 52, color: c.color, legend: ['0', fmtNum(max)], cellOf: k => {
       const v = m[k] || 0;
       return { lvl: v ? Math.min(4, Math.ceil(v / max * 4)) : 0, cls: k < c.created ? 'pre' : '', tip: `${fmtDate(k)}: ${fmtNum(v)}` };
     },
   });
   return `<div class="tiles">
       ${tile(fmtNum(t.today), 'Heute')}
-      ${tile(fmtNum(t.week), 'Diese Woche')}
-      ${tile(fmtNum(t.total), 'Gesamt', 'seit ' + fmtDay(parse(c.created)))}
-      ${tile(fmtNum(Math.round(t.total / span * 10) / 10), 'Ø pro Tag', `über ${span} Tage`)}
+      ${tile(fmtNum(sum), 'Summe', SPAN_TXT[ui.span], trendRel(avg, pavg, null))}
+      ${tile(avg == null ? '–' : fmtNum(avg), 'Pro Tag', `über ${dn} Tage`, trendRel(avg, pavg, null))}
       ${tile(fmtNum(t.max), 'Rekord-Tag', t.maxDay ? fmtDate(t.maxDay) : '–')}
     </div>
-    <section class="panel"><div class="card-h"><h3>Verlauf</h3>${rangeSeg('counter', ['14 Tage', '30 Tage', '12 Wo.'])}</div>
+    <section class="panel"><div class="card-h"><h3>Verlauf pro ${daily ? 'Tag' : P.monthly ? 'Monat' : 'Woche'}</h3><span class="ts">${SPAN_TXT[ui.span]}</span></div>
       ${barChart({ items, color: c.color })}</section>
-    <div class="two">
-      <section class="panel"><div class="card-h"><h3>Kalender</h3><span class="ts">letzte 26 Wochen</span></div>${heat}</section>
-      <section class="panel"><div class="card-h"><h3>Nach Wochentag</h3><span class="ts">Durchschnitt pro Tag</span></div>${barChart({ items: wd, color: c.color })}</section>
-    </div>`;
+    <section class="panel"><div class="card-h"><h3>Kalender</h3><span class="ts">letzte 12 Monate</span></div>${heat}</section>
+    <section class="panel"><div class="card-h"><h3>Nach Wochentag</h3><span class="ts">Durchschnitt pro Tag · ${SPAN_TXT[ui.span]}</span></div>${barChart({ items: wd, color: c.color })}</section>`;
+}
+
+function statsChallenge(c) {
+  const s = challengeSummary(c), N = c.days;
+  const days = Array.from({ length: N }, (_, i) => key(addDays(parse(c.start), i)));
+  const manual = c.goals.filter(g => !linkedHabit(g));
+  const entryDays = s.dayNo ? days.slice(0, s.dayNo).filter(k => manual.some(g => (S.cvals[g.id] || {})[k] > 0)).length : 0;
+  const panels = c.goals.map((g, i) => {
+    const h = linkedHabit(g), col = goalColor(g, i);
+    const vals = days.map(k => (h ? (isDone(h, k) ? 1 : 0) : (S.cvals[g.id] || {})[k] || 0));
+    const done = goalDone(c, g), t = g.target;
+    const soll = t * s.dayNo / N, diff = Math.round((done - soll) * 10) / 10;
+    const st = done >= t ? `<span class="ok-t">${ICON.check} geschafft</span>`
+      : s.over ? `<span class="miss-t">${amt(Math.round((t - done) * 10) / 10, g.unit)} gefehlt</span>`
+      : !s.started ? 'noch nicht gestartet'
+      : diff >= 0 ? `<span class="ok-t">${sign(diff)}${amt(Math.abs(diff), g.unit)} vor dem Soll</span>`
+      : `<span class="miss-t">${amt(Math.abs(diff), g.unit)} hinter dem Soll</span>`;
+    const best = vals.slice(0, s.dayNo).reduce((a, v, j) => (v > a.v ? { v, j } : a), { v: 0, j: -1 });
+    return `<section class="panel"><div class="card-h"><h3><span class="namecell" style="--c:${col}"><i></i>${esc(g.name)}</span></h3>
+        <span class="gval"><b>${fmtNum(done)}</b> / ${amt(t, g.unit)}</span></div>
+      ${lineChart({ days, vals, dayNo: s.dayNo, target: t, color: col, unit: g.unit })}
+      <div class="gsub"><span>${st}</span><span>${best.j >= 0 && !h ? `bester Tag: ${amt(best.v, g.unit)} (${DAYS[(parse(days[best.j]).getDay() + 6) % 7]})` : h ? 'aus dem Tracker' : ''}</span></div>
+    </section>`;
+  }).join('');
+  const timeTxt = s.over ? 'beendet' : s.started ? `Tag ${s.dayNo} von ${N}` : `startet ${fmtDay(parse(c.start))}`;
+  return `<div class="tiles">
+      ${tile(s.pct + ' %', 'Fortschritt', 'Schnitt aller Ziele')}
+      ${tile(`${s.reached}/${c.goals.length}`, 'Ziele erreicht', s.over ? 'Endstand' : 'bisher')}
+      ${tile(s.over ? N : s.started ? N - s.dayNo + 1 : N, s.over ? 'Tage lang' : s.started ? 'Tage übrig' : 'Tage', s.started && !s.over ? `inkl. heute · ${timeTxt}` : timeTxt)}
+      ${manual.length ? tile(`${entryDays}/${s.dayNo}`, 'Tage eingetragen', 'mit mind. einem Wert') : ''}
+    </div>
+    <p class="hint chhint">Linie = deine Summe über die Zeit · gestrichelt = gleichmäßiges Tempo bis zum Ziel</p>
+    <div class="two">${panels}</div>`;
 }
 
 /* ---------- Seite: Challenges ---------- */
@@ -870,7 +1090,7 @@ function importFile(file) {
 function loadDemo() {
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const start = key(addDays(parse(thisMonday()), -7 * 9)), today = todayKey();
+  const start = key(addDays(parse(thisMonday()), -7 * 26)), today = todayKey();
   [['Sport', 4, 0, .58], ['Lesen', 7, 1, .82], ['Meditation', 5, 4, .7], ['Kein Handy ab 22 Uhr', 3, 2, .5]].forEach(([name, target, ci, p]) => {
     const h = { id: uid(), name, target, color: COLORS[ci], created: start };
     S.habits.push(h);
@@ -993,7 +1213,7 @@ $('#app').addEventListener('click', e => {
     case 'edit-challenge': challengeModal(S.challenges.find(x => x.id === id)); break;
     case 'entry': { const c = S.challenges.find(x => x.id === id); if (c) entryModal(c); break; }
     case 'sel': ui.sel = b.dataset.sel; persistUi(); render(); scrollTo({ top: 0 }); break;
-    case 'range': ui.range[b.dataset.kind] = +b.dataset.v; render(); break;
+    case 'span': ui.span = b.dataset.v; persistUi(); render(); break;
   }
 });
 
