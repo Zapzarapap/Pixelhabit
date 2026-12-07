@@ -3,7 +3,7 @@
    Pixel Habits – alles lokal im Browser (localStorage)
    ========================================================== */
 
-const APP_VERSION = '1.5.1'; // muss zu VERSION in sw.js passen
+const APP_VERSION = '1.5.2'; // muss zu VERSION in sw.js passen
 const LS_KEY = 'pixelhabits.v1';
 const COLORS = ['#4caf6d', '#3f8fd8', '#e8913a', '#d75f93', '#8a6bd8', '#2fa79c', '#d6ad2b', '#7c8798'];
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -374,7 +374,6 @@ function renderCounters() {
   const cards = S.counters.map(c => {
     const t = counterTotals(c);
     const sub = [
-      c.reset !== 'day' && `heute ${fmtNum(t.today)}`,
       c.reset !== 'never' && `${RESET_PREV[c.reset]} ${fmtNum(t.prev)}`,
       c.reset !== 'never' && `gesamt ${fmtNum(t.total)}`,
     ].filter(Boolean).join(' · ');
@@ -383,6 +382,7 @@ function renderCounters() {
     return `<div class="ccard ${c.goal && t.cur >= c.goal ? 'reached' : ''}" data-cid="${c.id}" style="--c:${c.color}">
       <button class="cbump" data-act="bump" data-id="${c.id}" aria-label="${esc(c.name)} plus ${fmtNum(c.step)}">
         <span class="cname">${esc(c.name)}</span><span class="cnum">${fmtNum(t.cur)}</span><span class="clbl">${lbl}</span>
+        ${c.reset !== 'day' ? `<span class="cday">heute ${fmtNum(t.today)}</span>` : ''}
         ${c.goal ? `<span class="cgoal"><i style="width:${pct}%"></i></span>` : ''}
       </button>
       <div class="cfoot"><span class="csub">${sub || '&nbsp;'}</span>
@@ -937,8 +937,8 @@ function move(arr, item, dir) {
   if (i < 0 || j < 0 || j >= arr.length) return;
   [arr[i], arr[j]] = [arr[j], arr[i]];
 }
-const editRow = `<div class="mrow"><button type="button" class="btn small" data-m="up">${ICON.up} Hoch</button>
-  <button type="button" class="btn small" data-m="down">${ICON.down} Runter</button>
+const editRow = `<div class="mrow"><button type="button" class="btn small" data-m="up">${ICON.tup} Hoch</button>
+  <button type="button" class="btn small" data-m="down">${ICON.tdown} Runter</button>
   <button type="button" class="btn small danger" data-m="del">Löschen</button></div>`;
 function pauseBox(h) {
   const p = openPause(h);

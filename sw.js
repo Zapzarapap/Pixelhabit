@@ -9,7 +9,7 @@
 // Alle Daten liegen in localStorage → kein Datenverlust beim Neuladen.
 // Ausnahme: Läuft noch die allererste Version (Cache „pixelhabits-v2“, kennt keine
 // Update-Meldung), aktiviert sich der neue SW einmalig sofort.
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const CACHE = 'pixelhabits-' + VERSION;
 const FONTS = 'pixelhabits-fonts';
 

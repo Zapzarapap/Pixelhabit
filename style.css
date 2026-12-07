@@ -248,6 +248,7 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }
 .cbump:active { background: color-mix(in srgb, var(--c) 34%, var(--panel)); }
 .cname { max-width: 100%; overflow: hidden; font-size: 17px; font-weight: 600; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
 .cnum { font-size: 58px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.cday { font-size: 15px; font-weight: 600; }
 .clbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
 .cgoal { display: block; width: 100%; height: 10px; margin-top: 8px; background: var(--soft); border: 2px solid var(--line); }
 .cgoal i { display: block; height: 100%; background: var(--c); }
