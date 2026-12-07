@@ -3,7 +3,7 @@
    Pixel Habits – alles lokal im Browser (localStorage)
    ========================================================== */
 
-const APP_VERSION = '1.4.0'; // muss zu VERSION in sw.js passen
+const APP_VERSION = '1.5.0'; // muss zu VERSION in sw.js passen
 const LS_KEY = 'pixelhabits.v1';
 const COLORS = ['#4caf6d', '#3f8fd8', '#e8913a', '#d75f93', '#8a6bd8', '#2fa79c', '#d6ad2b', '#7c8798'];
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -30,6 +30,12 @@ const ICON = {
   up: pix(['..#..', '.###.', '#####', '..#..', '..#..']),
   down: pix(['..#..', '..#..', '#####', '.###.', '..#..']),
   edit: pix(['....##', '...#.#', '..#.#.', '.#.#..', '##.#..', '###...']),
+  tabTracker: pix(['#######', '#.#.#.#', '#######', '#.#.#.#', '#######']),
+  tabCounter: pix(['..###..', '..###..', '#######', '#######', '#######', '..###..', '..###..']),
+  tabChallenge: pix(['#####..', '#####..', '#####..', '#......', '#......', '#......', '#......']),
+  tabStats: pix(['......#', '..#...#', '..#.#.#', '#.#.#.#', '#######']),
+  gear: pix(['..#.#..', '.#####.', '##...##', '#.....#', '##...##', '.#####.', '..#.#..']),
+  chev: pix(['#...#', '.#.#.', '..#..']),
   tup: pix(['..#..', '.###.', '#####']),
   tdown: pix(['#####', '.###.', '..#..']),
   tflat: pix(['#####', '#####']),
@@ -70,7 +76,9 @@ function normalize(d) {
     v: 1,
     habits: (Array.isArray(d.habits) ? d.habits : []).filter(h => h && h.id).map(h => ({
       id: String(h.id), name: String(h.name || 'Habit'),
-      target: Math.min(7, Math.max(1, parseInt(h.target, 10) || 7)),
+      target: h.neg ? 7 : Math.min(7, Math.max(1, parseInt(h.target, 10) || 7)),
+      neg: !!h.neg, // „Vermeiden“: Tage zählen automatisch als geschafft, S.done speichert die Ausrutscher
+      limit: h.neg ? Math.min(3, Math.max(0, parseInt(h.limit, 10) || 0)) : 0, // erlaubte Ausrutscher pro Woche
       color: h.color || COLORS[0], created: okKey(h.created) ? h.created : todayKey(),
       pauses: (Array.isArray(h.pauses) ? h.pauses : []).filter(p => p && okKey(p.from))
         .map(p => ({ from: p.from, to: okKey(p.to) ? p.to : null })),
@@ -78,18 +86,24 @@ function normalize(d) {
     done: d.done && typeof d.done === 'object' ? d.done : {},
     counters: (Array.isArray(d.counters) ? d.counters : []).filter(c => c && c.id).map(c => ({
       id: String(c.id), name: String(c.name || 'Zähler'), color: c.color || COLORS[1],
-      view: ['today', 'week', 'total'].includes(c.view) ? c.view : 'today',
+      // Zeitraum, nach dem die große Zahl neu startet (die Einträge selbst bleiben für die Statistik erhalten)
+      reset: ['never', 'day', 'week', 'month', 'year'].includes(c.reset) ? c.reset : c.view === 'total' ? 'never' : c.view === 'week' ? 'week' : 'day',
+      step: Number(c.step) > 0 ? Number(c.step) : 1, // Schrittweite pro Tipp
+      goal: Number(c.goal) > 0 ? Number(c.goal) : 0, // optionales Ziel pro Zeitraum
       created: okKey(c.created) ? c.created : todayKey(),
     })),
     counts: d.counts && typeof d.counts === 'object' ? d.counts : {},
-    challenges: (Array.isArray(d.challenges) ? d.challenges : []).filter(c => c && c.id && okKey(c.start)).map(c => ({
-      id: String(c.id), name: String(c.name || 'Challenge'), start: c.start,
-      days: Math.min(365, Math.max(1, parseInt(c.days, 10) || 7)),
-      goals: (Array.isArray(c.goals) ? c.goals : []).filter(g => g && g.id).map(g => ({
-        id: String(g.id), name: String(g.name || 'Ziel'), target: Number(g.target) > 0 ? Number(g.target) : 1,
-        unit: String(g.unit || ''), habit: g.habit ? String(g.habit) : null,
-      })),
-    })),
+    challenges: (Array.isArray(d.challenges) ? d.challenges : []).filter(c => c && c.id && okKey(c.start)).map(c => {
+      const days = Math.min(365, Math.max(1, parseInt(c.days, 10) || 7));
+      return {
+        id: String(c.id), name: String(c.name || 'Challenge'), start: c.start, days,
+        goals: (Array.isArray(c.goals) ? c.goals : []).filter(g => g && g.id).map(g => ({
+          id: String(g.id), name: String(g.name || 'Ziel'),
+          target: g.habit ? days : Number(g.target) > 0 ? Number(g.target) : 1, // Habit-Ziel = jeden Tag
+          unit: String(g.unit || ''), habit: g.habit ? String(g.habit) : null,
+        })),
+      };
+    }),
     cvals: d.cvals && typeof d.cvals === 'object' ? d.cvals : {},
     ui: d.ui && typeof d.ui === 'object' ? d.ui : {},
   };
@@ -109,14 +123,28 @@ const ui = {
   sel: S.ui.sel || 'overview',
   week: thisMonday(),
   span: ['4w', '3m', '1y', 'all'].includes(S.ui.span) ? S.ui.span : '3m',
+  chOpen: {}, // aufgeklappte ältere Challenges
   centerStrip: true, stripScroll: null, slide: null, swipedAt: 0,
 };
 function persistUi() { S.ui = { page: ui.page, sel: ui.sel, span: ui.span }; save(); }
 
 /* ---------- Habit-Logik ---------- */
-const isDone = (h, k) => !!(S.done[h.id] && S.done[h.id][k]);
-const freqLabel = t => t >= 7 ? 'täglich' : `${t}× / Woche`;
+const isSlip = (h, k) => !!(S.done[h.id] && S.done[h.id][k]); // gespeicherter Eintrag (bei „Vermeiden“ = Ausrutscher)
 const isPaused = (h, k) => (h.pauses || []).some(p => k >= p.from && (!p.to || k <= p.to));
+/** Erledigt? Normal: angetippt. Vermeiden: jeder aktive Tag bis heute, an dem man nicht angetippt hat. */
+const isDone = (h, k) => h.neg ? k >= h.created && k <= todayKey() && !isPaused(h, k) && !isSlip(h, k) : isSlip(h, k);
+const freqLabel = t => t >= 7 ? 'täglich' : `${t}× / Woche`;
+const habitFreq = h => h.neg ? (h.limit ? `max. ${h.limit}× / Woche` : 'vermeiden') : freqLabel(h.target);
+/** Verpasster Tag: Ausrutscher bzw. bei täglichen Habits ein offener Tag in der Vergangenheit */
+const isMiss = (h, k) => h.neg ? k >= h.created && k <= todayKey() && !isPaused(h, k) && isSlip(h, k)
+  : !isDone(h, k) && !isPaused(h, k) && h.target >= 7 && k < todayKey() && k >= h.created;
+/** Alle erledigten Tage (Vermeiden: saubere Tage) */
+function doneKeys(h) {
+  if (!h.neg) return Object.keys(S.done[h.id] || {});
+  const out = [], today = todayKey();
+  for (let d = parse(h.created); key(d) <= today; d = addDays(d, 1)) if (isDone(h, key(d))) out.push(key(d));
+  return out;
+}
 const openPause = h => (h.pauses || []).find(p => !p.to);
 const pausedNow = h => isPaused(h, todayKey());
 /** Zählt die Woche für Quoten/Übersichten mit? (nicht vor Anlage, nicht komplett pausiert) */
@@ -124,7 +152,7 @@ const rated = e => e.state !== 'none' && e.state !== 'paused';
 function toggleDone(h, k) {
   const m = S.done[h.id] || (S.done[h.id] = {});
   if (m[k]) delete m[k];
-  else { m[k] = 1; if (k < h.created) h.created = k; } // Nachtragen vor Anlage erlaubt
+  else { m[k] = 1; if (!h.neg && k < h.created) h.created = k; } // Nachtragen vor Anlage erlaubt (nicht bei „Vermeiden“)
   save();
 }
 
@@ -138,7 +166,9 @@ function weekEval(h, mon) {
   const done = days.filter(k => isDone(h, k)).length;
   if (!live.length) return { state: 'paused', done, target: 0, missing: 0 };
   // Angebrochene Wochen (Anlage oder Pause) zählen anteilig, z. B. 4×/Woche bei 3 aktiven Tagen → 2
-  const target = Math.min(h.target, Math.ceil(h.target * live.length / 7));
+  // Vermeiden: so viele saubere Tage wie aktive Tage minus erlaubte Ausrutscher
+  const target = h.neg ? Math.max(0, live.length - (h.limit || 0)) : Math.min(h.target, Math.ceil(h.target * live.length / 7));
+  const slips = h.neg ? live.filter(k => k <= today && isSlip(h, k)).length : 0;
   let state;
   if (done >= target) state = 'ok';
   else if (days[6] < today) state = 'fail';
@@ -147,7 +177,7 @@ function weekEval(h, mon) {
     const left = days.filter(k => k >= today && k >= h.created && !isPaused(h, k) && !isDone(h, k)).length;
     state = done + left < target ? 'fail' : 'open'; // nicht mehr schaffbar = verfehlt
   }
-  return { state, done, target, missing: Math.max(0, target - done) };
+  return { state, done, target, missing: Math.max(0, target - done), slips };
 }
 
 function habitStats(h) {
@@ -163,7 +193,7 @@ function habitStats(h) {
   }
   let best = 0, run = 0;
   for (const e of ws) { if (e.state === 'ok') best = Math.max(best, ++run); else if (e.state === 'fail') run = 0; }
-  const keys = Object.keys(S.done[h.id] || {});
+  const keys = doneKeys(h);
   const wd = [0, 0, 0, 0, 0, 0, 0];
   keys.forEach(k => wd[(parse(k).getDay() + 6) % 7]++);
   return { rate: closed.length ? ok / closed.length : null, ok, closedN: closed.length, cur, best, total: keys.length, wd };
@@ -174,20 +204,43 @@ const cnt = (c, k) => (S.counts[c.id] && S.counts[c.id][k]) || 0;
 function bump(c, d) {
   const m = S.counts[c.id] || (S.counts[c.id] = {});
   const k = todayKey();
-  const v = (m[k] || 0) + d;
+  const v = Math.round(((m[k] || 0) + d) * 100) / 100;
   if (v <= 0) delete m[k]; else m[k] = v;
   save();
 }
+const RESETS = [['never', 'Nie'], ['day', 'Täglich'], ['week', 'Wöchentlich'], ['month', 'Monatlich'], ['year', 'Jährlich']];
+const RESET_NOW = { never: 'gesamt', day: 'heute', week: 'diese Woche', month: 'diesen Monat', year: 'dieses Jahr' };
+const RESET_PREV = { day: 'gestern', week: 'letzte Woche', month: 'letzten Monat', year: 'letztes Jahr' };
+const RESET_HINT = {
+  never: 'Die Zahl zählt dauerhaft hoch und wird nie zurückgesetzt.',
+  day: 'Die Zahl startet jeden Tag um Mitternacht neu.',
+  week: 'Die Zahl startet jeden Montag neu.',
+  month: 'Die Zahl startet am 1. jedes Monats neu.',
+  year: 'Die Zahl startet am 1. Januar neu.',
+};
+/** Anfang und Ende des aktuellen bzw. vorherigen Zeitraums eines Zählers */
+function counterWindow(c, prev = false) {
+  const t = parse(todayKey());
+  let a, b;
+  if (c.reset === 'day') { a = b = prev ? addDays(t, -1) : t; }
+  else if (c.reset === 'week') { a = addDays(mondayOf(t), prev ? -7 : 0); b = addDays(a, 6); }
+  else if (c.reset === 'month') { a = new Date(t.getFullYear(), t.getMonth() - (prev ? 1 : 0), 1); b = new Date(a.getFullYear(), a.getMonth() + 1, 0); }
+  else if (c.reset === 'year') { a = new Date(t.getFullYear() - (prev ? 1 : 0), 0, 1); b = new Date(a.getFullYear(), 11, 31); }
+  else return { from: '0000-00-00', to: prev ? '0000-00-00' : '9999-99-99' };
+  return { from: key(a), to: key(b) };
+}
 function counterTotals(c) {
   const m = S.counts[c.id] || {};
-  const today = todayKey(), mon = thisMonday();
-  let total = 0, week = 0, max = 0, maxDay = null;
+  const today = todayKey(), mon = thisMonday(), cw = counterWindow(c), pw = counterWindow(c, true);
+  let total = 0, week = 0, cur = 0, prev = 0, max = 0, maxDay = null;
   for (const [k, v] of Object.entries(m)) {
     total += v;
     if (k >= mon && k <= today) week += v;
+    if (k >= cw.from && k <= cw.to) cur += v;
+    if (k >= pw.from && k <= pw.to) prev += v;
     if (v > max) { max = v; maxDay = k; }
   }
-  return { total, week, today: m[today] || 0, max, maxDay };
+  return { total, week, today: m[today] || 0, cur, prev, max, maxDay };
 }
 
 /* ==========================================================
@@ -240,13 +293,14 @@ function renderTracker() {
     const e = evs[hi], st = e.state;
     const badge = st === 'none' ? '–'
       : st === 'paused' ? 'Pause'
+      : h.neg ? (e.slips ? `${e.slips}× ${ICON.miss}` : `${ICON.check} sauber`)
       : st === 'ok' ? `${ICON.check} ${e.done}/${e.target}`
       : st === 'fail' ? `${e.done}/${e.target} <em>−${e.missing}</em>`
       : `${e.done}/${e.target}`;
     const pNow = pausedNow(h);
     grid += `<button class="hc hname st-${st} ${pNow ? 'is-paused' : ''}" data-act="edit-habit" data-id="${h.id}" style="--c:${h.color}" title="${esc(h.name)} bearbeiten">
         <span class="nm">${esc(h.name)}</span>
-        <span class="meta"><span class="freq">${pNow ? `${ICON.pause} pausiert` : freqLabel(h.target)}</span><span class="badge b-${st}">${badge}</span></span></button>`;
+        <span class="meta"><span class="freq">${pNow ? `${ICON.pause} pausiert` : habitFreq(h)}</span><span class="badge b-${st}">${badge}</span></span></button>`;
     grid += keys.map(k => {
       const done = isDone(h, k), fut = k > today;
       let cls = '';
@@ -254,11 +308,12 @@ function renderTracker() {
       else if (fut) cls = isPaused(h, k) ? 'future paused' : 'future';
       else if (k < h.created) cls = 'pre';
       else if (isPaused(h, k)) cls = 'paused';
-      else if (h.target >= 7 && k < today) cls = 'missed';          // tägliches Habit verpasst
+      else if (isMiss(h, k)) cls = 'missed';                         // verpasst bzw. ausgerutscht
       else if (st === 'fail' && k < today) cls = 'missed-soft';      // Wochenziel verfehlt
       const icon = done ? ICON.check : cls === 'missed' ? ICON.miss : '';
+      const lock = fut || (h.neg && k < h.created); // Vermeiden: vor dem Start nichts eintragbar
       return `<button class="hc cell ${cls} ${k === today ? 'is-today' : ''}" data-act="toggle" data-id="${h.id}" data-day="${k}"
-        style="--c:${h.color}" ${fut ? 'disabled' : ''} aria-pressed="${done}" aria-label="${esc(h.name)}, ${fmtDate(k)}">${icon}</button>`;
+        style="--c:${h.color}" ${lock ? 'disabled' : ''} aria-pressed="${isSlip(h, k)}" aria-label="${esc(h.name)}, ${fmtDate(k)}">${icon}</button>`;
     }).join('');
   });
 
@@ -283,7 +338,7 @@ function renderTracker() {
   </section>
   <div class="legend">
     <span><i class="cell done" style="--c:var(--accent)">${ICON.check}</i>erledigt</span>
-    <span><i class="cell missed">${ICON.miss}</i>verpasst (täglich)</span>
+    <span><i class="cell missed">${ICON.miss}</i>verpasst / ausgerutscht</span>
     <span><i class="cell missed-soft"></i>Wochenziel verfehlt</span>
     <span><i class="cell paused"></i>pausiert</span>
     <span><i class="cell is-today"></i>heute</span>
@@ -318,21 +373,27 @@ function renderStrip() {
 function renderCounters() {
   const cards = S.counters.map(c => {
     const t = counterTotals(c);
-    const v = c.view === 'total' ? t.total : c.view === 'week' ? t.week : t.today;
-    const lbl = c.view === 'total' ? 'gesamt' : c.view === 'week' ? 'diese Woche' : 'heute';
-    const sub = [c.view !== 'today' && `heute ${t.today}`, c.view !== 'week' && `Woche ${t.week}`, c.view !== 'total' && `gesamt ${t.total}`].filter(Boolean).join(' · ');
-    return `<div class="ccard" data-cid="${c.id}" style="--c:${c.color}">
-      <button class="cbump" data-act="bump" data-id="${c.id}" aria-label="${esc(c.name)} plus eins">
-        <span class="cname">${esc(c.name)}</span><span class="cnum">${fmtNum(v)}</span><span class="clbl">${lbl}</span>
+    const sub = [
+      c.reset !== 'day' && `heute ${fmtNum(t.today)}`,
+      c.reset !== 'never' && `${RESET_PREV[c.reset]} ${fmtNum(t.prev)}`,
+      c.reset !== 'never' && `gesamt ${fmtNum(t.total)}`,
+    ].filter(Boolean).join(' · ');
+    const pct = c.goal ? Math.min(100, t.cur / c.goal * 100) : 0;
+    const lbl = c.goal ? `${RESET_NOW[c.reset]} · Ziel ${fmtNum(c.goal)}` : RESET_NOW[c.reset];
+    return `<div class="ccard ${c.goal && t.cur >= c.goal ? 'reached' : ''}" data-cid="${c.id}" style="--c:${c.color}">
+      <button class="cbump" data-act="bump" data-id="${c.id}" aria-label="${esc(c.name)} plus ${fmtNum(c.step)}">
+        <span class="cname">${esc(c.name)}</span><span class="cnum">${fmtNum(t.cur)}</span><span class="clbl">${lbl}</span>
+        ${c.goal ? `<span class="cgoal"><i style="width:${pct}%"></i></span>` : ''}
       </button>
-      <div class="cfoot"><span class="csub">${sub}</span>
-        <span class="cbtns"><button class="btn tiny" data-act="unbump" data-id="${c.id}" aria-label="minus eins">−1</button>
+      <div class="cfoot"><span class="csub">${sub || '&nbsp;'}</span>
+        <span class="cbtns"><button class="btn tiny" data-act="unbump" data-id="${c.id}" aria-label="minus ${fmtNum(c.step)}">−${fmtNum(c.step)}</button>
         <button class="btn tiny" data-act="edit-counter" data-id="${c.id}" aria-label="${esc(c.name)} bearbeiten">${ICON.edit}</button></span>
       </div></div>`;
   }).join('');
   const intro = S.counters.length ? '' : `<section class="panel empty"><div class="art">${ICON.heart}</div><h2>Noch keine Zähler</h2>
-    <p>Zähler sind für alles, was du einfach nur hochzählen willst – Gläser Wasser, Kaffee, Klimmzug-Sätze …</p></section>`;
-  return `${intro}<section class="cgrid">${cards}<button class="addcard" data-act="add-counter"><span>+</span>Zähler hinzufügen</button></section>`;
+    <p>Zähler sind für alles, was du einfach nur hochzählen willst – Gläser Wasser, Kaffee, gelesene Bücher … Du bestimmst, ob und wann sie sich zurücksetzen.</p></section>`;
+  return `${intro}<section class="cgrid">${cards}<button class="addcard" data-act="add-counter"><span>+</span>Zähler hinzufügen</button></section>
+    <p class="hint">Karte antippen = hochzählen · Einträge bleiben auch nach einem Zurücksetzen für die Statistik erhalten.</p>`;
 }
 
 /* ---------- Seite 3: Statistik ---------- */
@@ -599,7 +660,7 @@ function statsOverview() {
       ${stats.map(({ h, st, r, pr }) => {
         const mini = Array.from({ length: 8 }, (_, i) => `<i class="${weekEval(h, addDays(cm, -7 * (7 - i))).state}"></i>`).join('');
         return `<tr data-act="sel" data-sel="h:${h.id}"><td><span class="namecell" style="--c:${h.color}"><i></i>${esc(h.name)}</span></td>
-          <td>${pausedNow(h) ? `${ICON.pause} pausiert` : freqLabel(h.target)}</td><td class="num">${r.rate == null ? '–' : Math.round(r.rate * 100) + ' %'}</td>
+          <td>${pausedNow(h) ? `${ICON.pause} pausiert` : habitFreq(h)}</td><td class="num">${r.rate == null ? '–' : Math.round(r.rate * 100) + ' %'}</td>
           <td>${trendPts(r.rate, pr && pr.rate)}</td><td class="num">${st.cur}</td><td><span class="mini">${mini}</span></td></tr>`;
       }).join('')}</tbody></table></div></section>`;
   }
@@ -651,29 +712,30 @@ function statsHabit(h) {
     };
   });
   const wd = [0, 0, 0, 0, 0, 0, 0];
-  Object.keys(S.done[h.id] || {}).filter(k => k >= P.from && k <= P.to).forEach(k => wd[(parse(k).getDay() + 6) % 7]++);
-  const wdItems = wd.map((v, i) => ({ label: DAYS[i], value: v, tip: `${DAYS[i]}: ${v}× erledigt` }));
+  // Vermeiden: interessanter ist, an welchen Wochentagen man ausrutscht
+  (h.neg ? Object.keys(S.done[h.id] || {}) : doneKeys(h)).filter(k => k >= P.from && k <= P.to).forEach(k => wd[(parse(k).getDay() + 6) % 7]++);
+  const wdItems = wd.map((v, i) => ({ label: DAYS[i], value: v, tip: `${DAYS[i]}: ${v}× ${h.neg ? 'ausgerutscht' : 'erledigt'}` }));
   const heat = heatmap({
     nWeeks: 52, color: h.color, cellOf: k => {
-      const dn = isDone(h, k), p = isPaused(h, k), miss = !dn && !p && h.target >= 7 && k < today && k >= h.created;
+      const dn = isDone(h, k), p = isPaused(h, k), miss = isMiss(h, k);
       return {
         lvl: dn ? 4 : 0, cls: miss ? 'miss' : k < h.created ? 'pre' : p && !dn ? 'paused' : '',
-        tip: `${fmtDate(k)} · ${dn ? 'erledigt' : miss ? 'verpasst' : p ? 'pausiert' : '–'}`,
+        tip: `${fmtDate(k)} · ${dn ? (h.neg ? 'sauber' : 'erledigt') : miss ? (h.neg ? 'ausgerutscht' : 'verpasst') : p ? 'pausiert' : '–'}`,
       };
     },
   });
   return `<div class="tiles">
       ${tile(r.rate == null ? '–' : Math.round(r.rate * 100) + ' %', 'Erfüllungsquote', `${r.ok} von ${r.closed} Wochen`, trendPts(r.rate, pr && pr.rate))}
-      ${tile(d.done, 'Erledigt', pausedNow(h) ? 'aktuell pausiert' : 'Ziel: ' + freqLabel(h.target), trendRel(d.perDay, pd && pd.perDay))}
+      ${tile(d.done, h.neg ? 'Saubere Tage' : 'Erledigt', pausedNow(h) ? 'aktuell pausiert' : 'Ziel: ' + habitFreq(h), trendRel(d.perDay, pd && pd.perDay))}
       ${tile(st.cur, 'Aktuelle Serie', st.cur === 1 ? 'Woche erfüllt' : 'Wochen in Folge erfüllt')}
       ${tile(st.best, 'Rekord-Serie', 'Wochen am Stück')}
     </div>
     <section class="panel"><div class="card-h"><h3>Verlauf pro ${P.monthly ? 'Monat' : 'Woche'}</h3><span class="ts">${SPAN_TXT[ui.span]}</span></div>
       ${barChart({ items, max: P.monthly ? undefined : 7, color: h.color })}
-      <div class="clegend"><span><i class="lb" style="background:${h.color}"></i>erledigt</span><span><i class="lb g-fail"></i>fehlt zum Ziel</span><span><i class="lb g-open"></i>noch offen</span></div>
+      <div class="clegend"><span><i class="lb" style="background:${h.color}"></i>${h.neg ? 'saubere Tage' : 'erledigt'}</span><span><i class="lb g-fail"></i>${h.neg ? 'Ausrutscher' : 'fehlt zum Ziel'}</span><span><i class="lb g-open"></i>noch offen</span></div>
     </section>
     <section class="panel"><div class="card-h"><h3>Kalender</h3><span class="ts">letzte 12 Monate</span></div>${heat}</section>
-    <section class="panel"><div class="card-h"><h3>Nach Wochentag</h3><span class="ts">wie oft erledigt · ${SPAN_TXT[ui.span]}</span></div>${barChart({ items: wdItems, color: h.color })}</section>`;
+    <section class="panel"><div class="card-h"><h3>Nach Wochentag</h3><span class="ts">${h.neg ? 'Ausrutscher' : 'wie oft erledigt'} · ${SPAN_TXT[ui.span]}</span></div>${barChart({ items: wdItems, color: h.color })}</section>`;
 }
 
 function counterSum(c, a, b) {
@@ -701,7 +763,7 @@ function statsCounter(c) {
     },
   });
   return `<div class="tiles">
-      ${tile(fmtNum(t.today), 'Heute')}
+      ${tile(fmtNum(t.cur), 'Aktueller Wert', RESET_NOW[c.reset] + (c.goal ? ` · Ziel ${fmtNum(c.goal)}` : ''))}
       ${tile(fmtNum(sum), 'Summe', SPAN_TXT[ui.span], trendRel(avg, pavg, null))}
       ${tile(avg == null ? '–' : fmtNum(avg), 'Pro Tag', `über ${dn} Tage`, trendRel(avg, pavg, null))}
       ${tile(fmtNum(t.max), 'Rekord-Tag', t.maxDay ? fmtDate(t.maxDay) : '–')}
@@ -765,7 +827,11 @@ function parseAmount(s) {
 
 function goalDone(c, g) {
   const end = chEnd(c), h = linkedHabit(g);
-  if (h) return Object.keys(S.done[h.id] || {}).filter(k => k >= c.start && k <= end).length;
+  if (h) {
+    let n = 0;
+    for (let d = parse(c.start), e = minK(end, todayKey()); key(d) <= e; d = addDays(d, 1)) if (isDone(h, key(d))) n++;
+    return n;
+  }
   return Object.entries(S.cvals[g.id] || {}).reduce((s, [k, v]) => (k >= c.start && k <= end ? s + v : s), 0);
 }
 
@@ -776,16 +842,16 @@ function renderChallenges() {
       Du trägst am Tagesende ein, was du geschafft hast, und siehst, ob du im Plan bist.</p>
       <div class="row center"><button class="btn primary" data-act="add-challenge">+ Erste Challenge</button></div></section>`;
   }
-  const today = todayKey();
-  const act = S.challenges.filter(c => chEnd(c) >= today).sort((a, b) => (a.start < b.start ? -1 : 1));
-  const past = S.challenges.filter(c => chEnd(c) < today).sort((a, b) => (a.start > b.start ? -1 : 1));
-  return `${act.map(challengeCard).join('')}
-    <button class="btn add chadd" data-act="add-challenge">+ Challenge erstellen</button>
+  // Neueste Challenge (nach Start) oben und aufgeklappt, ältere darunter eingeklappt
+  const list = S.challenges.slice().sort((x, y) => (x.start === y.start ? (x.id < y.id ? 1 : -1) : x.start < y.start ? 1 : -1));
+  const [top, ...older] = list;
+  return `${challengeCard(top)}
+    <button class="btn add chadd" data-act="add-challenge">+ Neue Challenge</button>
     <p class="hint">Gefüllter Balken = geschafft · Schraffur und Strich = wo du bei gleichmäßigem Tempo heute Abend sein müsstest.</p>
-    ${past.length ? `<h3 class="sec">Abgeschlossen</h3>${past.map(challengeCard).join('')}` : ''}`;
+    ${older.length ? `<h3 class="sec">Ältere Challenges</h3>${older.map(c => challengeCard(c, true)).join('')}` : ''}`;
 }
 
-function challengeCard(c) {
+function challengeCard(c, folded = false) {
   const today = todayKey(), end = chEnd(c), N = c.days;
   const started = c.start <= today, over = end < today, live = started && !over;
   const dayNo = over ? N : started ? daysBetween(c.start, today) + 1 : 0;
@@ -820,17 +886,21 @@ function challengeCard(c) {
     : !started ? `startet ${inD === 1 ? 'morgen' : `in ${inD} Tagen`}`
     : `Tag ${dayNo} von ${N} · ${remDays === 1 ? 'letzter Tag' : `noch ${remDays} Tage inkl. heute`}`;
   const canEnter = started && c.goals.some(g => !linkedHabit(g));
-  return `<section class="panel chcard ${over ? 'over' : ''}">
-    <div class="chhead"><div class="chtitle"><h2>${esc(c.name)}</h2>
-      <div class="range">${fmtDay(parse(c.start))} – ${fmtDay(parse(end))} ${parse(end).getFullYear()}</div></div>
-      <div class="chpct">${pct}<small>%</small></div></div>
-    <div class="tline"><span>Zeit</span><span>${tlabel}</span></div>
+  const range = `${fmtDay(parse(c.start))} – ${fmtDay(parse(end))} ${parse(end).getFullYear()}`;
+  const short = over ? `${reached}/${c.goals.length} Ziele` : started ? `Tag ${dayNo}/${N}` : 'geplant';
+  const body = `<div class="tline"><span>Zeit</span><span>${tlabel}</span></div>
     <div class="tbar"><b style="width:${tfrac * 100}%"></b></div>
     ${rows}
     <div class="chactions">
       ${canEnter ? `<button class="btn primary" data-act="entry" data-id="${c.id}">+ Tag eintragen</button>` : ''}
       <button class="btn" data-act="edit-challenge" data-id="${c.id}">${ICON.edit} Bearbeiten</button>
-    </div></section>`;
+    </div>`;
+  if (!folded) return `<section class="panel chcard ${over ? 'over' : ''}">
+    <div class="chhead"><div class="chtitle"><h2>${esc(c.name)}</h2><div class="range">${range}</div></div>
+      <div class="chpct">${pct}<small>%</small></div></div>${body}</section>`;
+  return `<details class="panel chcard chfold ${over ? 'over' : ''}" data-cid="${c.id}" ${ui.chOpen[c.id] ? 'open' : ''}>
+    <summary class="chhead"><div class="chtitle"><h2>${esc(c.name)}</h2><div class="range">${range} · ${short}</div></div>
+      <div class="chpct">${pct}<small>%</small></div><span class="chev">${ICON.chev}</span></summary>${body}</details>`;
 }
 
 /* ==========================================================
@@ -886,15 +956,22 @@ const footer = `<div class="mfoot"><button type="button" class="btn" data-m="can
 
 function habitModal(h) {
   const isNew = !h;
-  const d = h ? { ...h } : { name: '', target: 7, color: COLORS[S.habits.length % COLORS.length] };
+  const d = h ? { ...h } : { name: '', target: 7, neg: false, limit: 0, color: COLORS[S.habits.length % COLORS.length] };
   openModal(`<h2>${isNew ? 'Neues Habit' : 'Habit bearbeiten'}</h2>
-    <label class="fl"><span>Name</span><input type="text" name="hname" maxlength="40" placeholder="z. B. Sport, Lesen, Meditation" value="${esc(d.name)}" autocomplete="off"></label>
-    <div class="fl"><span>Wie oft pro Woche?</span><div class="seg">${[1, 2, 3, 4, 5, 6, 7].map(n => `<button type="button" data-m="t" data-v="${n}" class="${n === d.target ? 'on' : ''}">${n === 7 ? 'Täglich' : n + '×'}</button>`).join('')}</div></div>
+    <label class="fl"><span>Name</span><input type="text" name="hname" maxlength="40" placeholder="z. B. Sport, Lesen, Kein Zucker" value="${esc(d.name)}" autocomplete="off"></label>
+    ${isNew ? `<div class="fl"><span>Art</span><div class="seg">
+      <button type="button" data-m="kind" data-v="pos" class="on">Machen</button>
+      <button type="button" data-m="kind" data-v="neg">Vermeiden</button></div></div>` : ''}
+    <div class="fl negonly"><span>Erlaubte Ausrutscher pro Woche</span><div class="seg">${[0, 1, 2, 3].map(n => `<button type="button" data-m="lim" data-v="${n}" class="${n === d.limit ? 'on' : ''}">${n === 0 ? 'Keiner' : n + '×'}</button>`).join('')}</div>
+      <p class="hint">Jeder Tag zählt automatisch als geschafft. Tippe im Tracker auf einen Tag, wenn du doch nachgegeben hast.</p></div>
+    <div class="fl posonly"><span>Wie oft pro Woche?</span><div class="seg">${[1, 2, 3, 4, 5, 6, 7].map(n => `<button type="button" data-m="t" data-v="${n}" class="${n === d.target ? 'on' : ''}">${n === 7 ? 'Täglich' : n + '×'}</button>`).join('')}</div></div>
     <div class="fl"><span>Farbe</span>${swatches(d.color)}</div>
-    ${isNew ? '' : pauseBox(h) + editRow + '<p class="hint">Änderst du die Häufigkeit, werden auch vergangene Wochen mit dem neuen Ziel ausgewertet.</p>'}
+    ${isNew ? '' : pauseBox(h) + editRow + `<p class="hint">Änderst du das Ziel, werden auch vergangene Wochen damit ausgewertet.${h.neg ? ' Art: Vermeiden (nachträglich nicht änderbar).' : ''}</p>`}
     ${footer}`,
     (m, b, f) => {
-      if (m === 'pause') {
+      if (m === 'kind') { selectIn(f, m, b); d.neg = b.dataset.v === 'neg'; f.classList.toggle('is-neg', d.neg); }
+      else if (m === 'lim') { selectIn(f, m, b); d.limit = +b.dataset.v; }
+      else if (m === 'pause') {
         const from = f.elements.pfrom.value || todayKey();
         h.pauses = (h.pauses || []).concat({ from, to: null });
         save(); closeModal(); render();
@@ -917,23 +994,29 @@ function habitModal(h) {
     f => {
       const name = f.elements.hname.value.trim();
       if (!name) { f.elements.hname.focus(); toast('Bitte einen Namen eingeben'); return false; }
-      if (isNew) S.habits.push({ id: uid(), name, target: d.target, color: d.color, created: todayKey() });
-      else Object.assign(h, { name, target: d.target, color: d.color });
+      const target = d.neg ? 7 : d.target;
+      if (isNew) S.habits.push({ id: uid(), name, target, neg: d.neg, limit: d.neg ? d.limit : 0, color: d.color, created: todayKey(), pauses: [] });
+      else Object.assign(h, { name, target, limit: h.neg ? d.limit : 0, color: d.color });
       save(); render();
     });
+  $('form', modal).classList.toggle('is-neg', !!d.neg);
 }
 
 function counterModal(c) {
   const isNew = !c;
-  const d = c ? { ...c } : { name: '', color: COLORS[(S.counters.length + 1) % COLORS.length], view: 'today' };
+  const d = c ? { ...c } : { name: '', color: COLORS[(S.counters.length + 1) % COLORS.length], reset: 'day', step: 1, goal: 0 };
+  const num = v => (v ? String(v).replace('.', ',') : '');
   openModal(`<h2>${isNew ? 'Neuer Zähler' : 'Zähler bearbeiten'}</h2>
     <label class="fl"><span>Name</span><input type="text" name="cname" maxlength="40" placeholder="z. B. Gläser Wasser" value="${esc(d.name)}" autocomplete="off"></label>
-    <div class="fl"><span>Große Zahl zeigt</span><div class="seg">${[['today', 'Heute'], ['week', 'Diese Woche'], ['total', 'Gesamt']].map(([v, l]) => `<button type="button" data-m="view" data-v="${v}" class="${d.view === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="fl"><span>Zurücksetzen</span><div class="seg">${RESETS.map(([v, l]) => `<button type="button" data-m="reset" data-v="${v}" class="${d.reset === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p class="hint resethint">${RESET_HINT[d.reset]}</p></div>
+    <div class="row2"><label class="fl"><span>Schritt pro Tipp</span><input type="text" name="cstep" inputmode="decimal" value="${num(d.step)}" autocomplete="off"></label>
+      <label class="fl"><span>Ziel (optional)</span><input type="text" name="cgoal" inputmode="decimal" placeholder="kein Ziel" value="${num(d.goal)}" autocomplete="off"></label></div>
     <div class="fl"><span>Farbe</span>${swatches(d.color)}</div>
     ${isNew ? '' : editRow}
     ${footer}`,
     (m, b, f) => {
-      if (m === 'view') { selectIn(f, m, b); d.view = b.dataset.v; }
+      if (m === 'reset') { selectIn(f, m, b); d.reset = b.dataset.v; $('.resethint', f).textContent = RESET_HINT[d.reset]; }
       else if (m === 'col') { selectIn(f, m, b); d.color = b.dataset.v; }
       else if (m === 'up' || m === 'down') { move(S.counters, c, m === 'up' ? -1 : 1); save(); render(); }
       else if (m === 'del') askConfirm(`Zähler „${esc(c.name)}“ mit allen Werten löschen?`, 'Löschen', () => {
@@ -944,8 +1027,12 @@ function counterModal(c) {
     f => {
       const name = f.elements.cname.value.trim();
       if (!name) { f.elements.cname.focus(); toast('Bitte einen Namen eingeben'); return false; }
-      if (isNew) S.counters.push({ id: uid(), name, color: d.color, view: d.view, created: todayKey() });
-      else Object.assign(c, { name, color: d.color, view: d.view });
+      const step = parseAmount(f.elements.cstep.value), goal = parseAmount(f.elements.cgoal.value);
+      if (!(step > 0)) { f.elements.cstep.focus(); toast('Der Schritt muss größer als 0 sein'); return false; }
+      if (Number.isNaN(goal) || goal < 0) { f.elements.cgoal.focus(); toast('Das Ziel ist keine gültige Zahl'); return false; }
+      const vals = { name, color: d.color, reset: d.reset, step, goal };
+      if (isNew) S.counters.push({ id: uid(), ...vals, created: todayKey() });
+      else Object.assign(c, vals);
       save(); render();
     });
 }
@@ -953,22 +1040,25 @@ function counterModal(c) {
 function challengeModal(c) {
   const isNew = !c;
   const d = c || { name: '', start: todayKey(), days: 7, goals: [] };
+  const endKey = isNew ? key(addDays(parse(d.start), d.days - 1)) : chEnd(c);
   const blank = { id: '', name: '', target: '', unit: '', habit: null };
   const goals = d.goals.length ? d.goals : [blank];
   const opts = sel => `<option value="">manuell</option>${S.habits.map(h => `<option value="${h.id}" ${h.id === sel ? 'selected' : ''}>Habit: ${esc(h.name)}</option>`).join('')}`;
-  const row = g => `<div class="grow" data-gid="${g.id}">
+  const row = g => `<div class="grow ${g.habit ? 'linked' : ''}" data-gid="${g.id}">
       <input type="text" name="gn" class="gn" maxlength="40" placeholder="Ziel, z. B. Uni" value="${esc(g.name)}" autocomplete="off">
       <button type="button" class="btn tiny" data-m="rmgoal" aria-label="Ziel entfernen">${ICON.miss}</button>
-      <input type="text" name="gt" inputmode="decimal" placeholder="Menge" value="${g.target === '' ? '' : String(g.target).replace('.', ',')}" autocomplete="off">
-      <input type="text" name="gu" maxlength="12" placeholder="Einheit" value="${esc(g.unit)}" autocomplete="off">
-      <select name="gh">${opts(g.habit)}</select></div>`;
+      <input type="text" name="gt" inputmode="decimal" placeholder="Menge" value="${g.target === '' || g.habit ? '' : String(g.target).replace('.', ',')}" autocomplete="off">
+      <input type="text" name="gu" maxlength="12" placeholder="Einheit" value="${esc(g.habit ? '' : g.unit)}" autocomplete="off">
+      <select name="gh" aria-label="Quelle">${opts(g.habit)}</select>
+      <span class="gnote">Jeden Tag erledigen – wird automatisch aus dem Tracker gezählt.</span></div>`;
   openModal(`<h2>${isNew ? 'Neue Challenge' : 'Challenge bearbeiten'}</h2>
     <label class="fl"><span>Name</span><input type="text" name="chn" maxlength="40" placeholder="z. B. Fokus-Woche" value="${esc(d.name)}" autocomplete="off"></label>
     <div class="row2"><label class="fl"><span>Start</span><input type="date" name="chs" value="${d.start}"></label>
-      <label class="fl"><span>Dauer in Tagen</span><input type="number" name="chd" min="1" max="365" value="${d.days}"></label></div>
+      <label class="fl"><span>Ende</span><input type="date" name="che" value="${endKey}"></label></div>
+    <div class="durrow"><b class="durtxt"></b><div class="seg">${[7, 14, 30].map(n => `<button type="button" data-m="dur" data-v="${n}">${n} Tage</button>`).join('')}</div></div>
     <div class="fl"><span>Ziele für den ganzen Zeitraum</span><div class="goals">${goals.map(row).join('')}</div>
       <button type="button" class="btn small" data-m="addgoal">+ Ziel</button></div>
-    <p class="hint">Einheit frei wählbar (h, Schritte, ×, L …). Mit „Habit“ zählt das Ziel automatisch die erledigten Tage aus dem Tracker – z. B. „Wasser“ mit Menge 7.</p>
+    <p class="hint">Menge und Einheit sind frei wählbar (h, Schritte, ×, L …). Wählst du ein Habit, zählt das Ziel automatisch jeden Tag der Challenge – ohne Mengenangabe.</p>
     ${isNew ? '' : '<div class="mrow"><button type="button" class="btn small danger" data-m="del">Challenge löschen</button></div>'}
     ${footer}`,
     (m, b, f) => {
@@ -977,7 +1067,10 @@ function challengeModal(c) {
         $('.goals .grow:last-child .gn', f).focus();
       } else if (m === 'rmgoal') {
         if ($$('.grow', f).length > 1) b.closest('.grow').remove();
-        else $$('input', b.closest('.grow')).forEach(i => { i.value = ''; });
+        else { $$('input', b.closest('.grow')).forEach(i => { i.value = ''; }); $('select', b.closest('.grow')).value = ''; b.closest('.grow').classList.remove('linked'); }
+      } else if (m === 'dur') {
+        f.elements.che.value = key(addDays(parse(f.elements.chs.value || todayKey()), +b.dataset.v - 1));
+        dur(f);
       } else if (m === 'del') askConfirm(`Challenge „${esc(c.name)}“ mit allen Einträgen löschen?`, 'Löschen', () => {
         c.goals.forEach(g => delete S.cvals[g.id]);
         S.challenges = S.challenges.filter(x => x !== c);
@@ -988,15 +1081,18 @@ function challengeModal(c) {
       const name = f.elements.chn.value.trim();
       if (!name) { f.elements.chn.focus(); toast('Bitte einen Namen eingeben'); return false; }
       const start = f.elements.chs.value || todayKey();
-      const days = Math.min(365, Math.max(1, parseInt(f.elements.chd.value, 10) || 7));
+      const days = f.elements.che.value ? daysBetween(start, f.elements.che.value) + 1 : 7;
+      if (days < 1) { f.elements.che.focus(); toast('Das Ende liegt vor dem Start'); return false; }
+      if (days > 365) { f.elements.che.focus(); toast('Höchstens 365 Tage'); return false; }
       const list = [];
       for (const r of $$('.grow', f)) {
         const gn = $('[name=gn]', r).value.trim();
         if (!gn) continue;
+        const habit = $('[name=gh]', r).value || null;
+        if (habit) { list.push({ id: r.dataset.gid || uid(), name: gn, target: days, unit: 'Tage', habit }); continue; } // jeden Tag
         const t = parseAmount($('[name=gt]', r).value);
         if (!(t > 0)) { $('[name=gt]', r).focus(); toast(`„${gn}“: Menge fehlt`); return false; }
-        const habit = $('[name=gh]', r).value || null;
-        list.push({ id: r.dataset.gid || uid(), name: gn, target: t, unit: $('[name=gu]', r).value.trim() || (habit ? 'Tage' : ''), habit });
+        list.push({ id: r.dataset.gid || uid(), name: gn, target: t, unit: $('[name=gu]', r).value.trim(), habit: null });
       }
       if (!list.length) { toast('Mindestens ein Ziel eintragen'); return false; }
       if (isNew) S.challenges.push({ id: uid(), name, start, days, goals: list });
@@ -1006,6 +1102,28 @@ function challengeModal(c) {
       }
       save(); render();
     });
+  const f = $('form', modal);
+  let prevDays = d.days;
+  /** Dauer neben den Datumsfeldern anzeigen; passt das Ende an, wenn der Start dahinter rutscht */
+  function dur(form, startChanged) {
+    const a = form.elements.chs.value, e = form.elements.che.value;
+    if (startChanged && a && (!e || e < a)) form.elements.che.value = key(addDays(parse(a), prevDays - 1));
+    const n = a && form.elements.che.value ? daysBetween(a, form.elements.che.value) + 1 : 0;
+    const t = $('.durtxt', form);
+    t.textContent = n < 1 ? 'Ende liegt vor dem Start' : `= ${n} ${n === 1 ? 'Tag' : 'Tage'}`;
+    t.classList.toggle('bad', n < 1 || n > 365);
+    if (n >= 1) prevDays = n;
+    $$('[data-m="dur"]', form).forEach(x => x.classList.toggle('on', +x.dataset.v === n));
+  }
+  dur(f);
+  f.addEventListener('change', e => {
+    if (e.target.name === 'chs' || e.target.name === 'che') dur(f, e.target.name === 'chs');
+    else if (e.target.name === 'gh') {
+      const r = e.target.closest('.grow'), nm = $('[name=gn]', r);
+      r.classList.toggle('linked', !!e.target.value);
+      if (e.target.value && !nm.value.trim()) nm.value = e.target.selectedOptions[0].textContent.replace(/^Habit: /, '');
+    }
+  });
 }
 
 function entryModal(c, day) {
@@ -1091,25 +1209,33 @@ function loadDemo() {
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const start = key(addDays(parse(thisMonday()), -7 * 26)), today = todayKey();
-  [['Sport', 4, 0, .58], ['Lesen', 7, 1, .82], ['Meditation', 5, 4, .7], ['Kein Handy ab 22 Uhr', 3, 2, .5]].forEach(([name, target, ci, p]) => {
-    const h = { id: uid(), name, target, color: COLORS[ci], created: start };
+  [['Sport', 4, 0, .58], ['Lesen', 7, 1, .82], ['Meditation', 5, 4, .7], ['Kein Handy ab 22 Uhr', 3, 2, .5], ['Kein Zucker', 7, 5, .1, true]].forEach(([name, target, ci, p, neg]) => {
+    const h = { id: uid(), name, target, neg: !!neg, limit: neg ? 1 : 0, color: COLORS[ci], created: start, pauses: [] };
     S.habits.push(h);
     const m = S.done[h.id] = {};
-    for (let d = parse(start); key(d) < today; d = addDays(d, 1)) if (rnd() < p) m[key(d)] = 1;
+    for (let d = parse(start); key(d) < today; d = addDays(d, 1)) if (rnd() < p) m[key(d)] = 1; // bei „Vermeiden“ = Ausrutscher
   });
-  [['Gläser Wasser', 5, 'today', 6], ['Kaffee', 2, 'today', 3], ['Klimmzug-Sätze', 3, 'week', 5]].forEach(([name, ci, view, mx]) => {
-    const c = { id: uid(), name, color: COLORS[ci], view, created: start };
+  [['Gläser Wasser', 5, 'day', 6, 8], ['Kaffee', 2, 'day', 3, 0], ['Klimmzug-Sätze', 3, 'week', 5, 0], ['Bücher gelesen', 1, 'year', 1, 12, .04]].forEach(([name, ci, reset, mx, goal, dens = 1]) => {
+    const c = { id: uid(), name, color: COLORS[ci], reset, step: 1, goal, created: start };
     S.counters.push(c);
     const m = S.counts[c.id] = {};
-    for (let d = parse(start); key(d) < today; d = addDays(d, 1)) { const v = Math.floor(rnd() * (mx + 1)); if (v) m[key(d)] = v; }
+    for (let d = parse(start); key(d) < today; d = addDays(d, 1)) { const v = rnd() < dens ? Math.floor(rnd() * (mx + 1)) : 0; if (v) m[key(d)] = v; }
   });
-  const lesen = S.habits.find(h => h.name === 'Lesen');
+  const lesen = S.habits.find(h => h.name === 'Lesen'), zucker = S.habits.find(h => h.name === 'Kein Zucker'), sport = S.habits.find(h => h.name === 'Sport');
   const d0 = key(addDays(parse(today), -2)), d1 = key(addDays(parse(today), -1));
+  const old0 = key(addDays(parse(today), -10));
+  const old = { id: uid(), name: 'Uni-Woche', start: old0, days: 7, goals: [
+    { id: uid(), name: 'Uni', target: 10, unit: 'h', habit: null },
+    { id: uid(), name: 'Sport', target: 7, unit: 'Tage', habit: sport.id },
+  ] };
+  S.challenges.push(old);
+  S.cvals[old.goals[0].id] = { [old0]: 2, [key(addDays(parse(old0), 1))]: 3, [key(addDays(parse(old0), 3))]: 2.5, [key(addDays(parse(old0), 5))]: 1.5 };
   const ch = { id: uid(), name: 'Fokus-Woche', start: d0, days: 7, goals: [
     { id: uid(), name: 'Uni & Bachelorarbeit', target: 14, unit: 'h', habit: null },
     { id: uid(), name: 'Schritte', target: 70000, unit: 'Schritte', habit: null },
     { id: uid(), name: 'Sim', target: 3.5, unit: 'h', habit: null },
     { id: uid(), name: 'Lesen', target: 7, unit: 'Tage', habit: lesen.id },
+    { id: uid(), name: 'Kein Zucker', target: 7, unit: 'Tage', habit: zucker.id },
   ] };
   S.challenges.push(ch);
   S.cvals[ch.goals[0].id] = { [d0]: 2.5, [d1]: 1.5 };
@@ -1199,14 +1325,14 @@ $('#app').addEventListener('click', e => {
     case 'edit-counter': counterModal(counter()); break;
     case 'bump': {
       const c = counter(); if (!c) break;
-      bump(c, 1); render(); popAt(id, '+1');
+      bump(c, c.step); render(); popAt(id, '+' + fmtNum(c.step));
       if (navigator.vibrate) navigator.vibrate(8);
       break;
     }
     case 'unbump': {
       const c = counter(); if (!c) break;
       if (cnt(c, todayKey()) <= 0) { toast('Heute noch nichts gezählt'); break; }
-      bump(c, -1); render(); popAt(id, '−1');
+      bump(c, -c.step); render(); popAt(id, '−' + fmtNum(c.step));
       break;
     }
     case 'add-challenge': challengeModal(); break;
@@ -1217,10 +1343,20 @@ $('#app').addEventListener('click', e => {
   }
 });
 
+// Eingeklappte Challenges merken, ob sie offen sind (bleibt beim Neurendern erhalten)
+$('#app').addEventListener('toggle', e => {
+  const el = e.target;
+  if (el.matches && el.matches('details.chfold')) ui.chOpen[el.dataset.cid] = el.open;
+}, true);
+
 $$('.tab').forEach(t => t.addEventListener('click', () => {
   ui.page = t.dataset.page; ui.centerStrip = true;
   persistUi(); render(); scrollTo({ top: 0 });
 }));
+// Tabs bekommen Pixel-Icons (am Handy als untere Leiste), Einstellungen ein Zahnrad
+const TABICON = { tracker: ICON.tabTracker, counter: ICON.tabCounter, challenges: ICON.tabChallenge, stats: ICON.tabStats };
+$$('.tab').forEach(t => { t.innerHTML = `${TABICON[t.dataset.page]}<span>${t.textContent}</span>`; });
+$('#settingsBtn').innerHTML = `${ICON.gear}<span>Einstellungen</span>`;
 $('#settingsBtn').addEventListener('click', settingsModal);
 
 document.addEventListener('keydown', e => {

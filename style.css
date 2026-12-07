@@ -80,6 +80,14 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 }
 .tab:active { transform: translate(3px, 3px); box-shadow: none; }
 .tab.active { background: var(--ink); color: var(--bg); }
+.tab { display: inline-flex; align-items: center; gap: 8px; }
+.tab .px { width: 14px; flex-shrink: 0; }
+#settingsBtn { display: inline-flex; align-items: center; gap: 6px; }
+#settingsBtn .px { width: 14px; }
+/* Habit-Dialog: Vermeiden vs. Aufbauen */
+.negonly { display: none; }
+.is-neg .negonly { display: flex; }
+.is-neg .posonly { display: none; }
 
 main { max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }
 
@@ -241,6 +249,9 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }
 .cname { max-width: 100%; overflow: hidden; font-size: 17px; font-weight: 600; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
 .cnum { font-size: 58px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .clbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+.cgoal { display: block; width: 100%; height: 10px; margin-top: 8px; background: var(--soft); border: 2px solid var(--line); }
+.cgoal i { display: block; height: 100%; background: var(--c); }
+.ccard.reached .cnum::after { content: ''; display: inline-block; width: 14px; height: 14px; margin-left: 8px; vertical-align: 10px; background: var(--ok); border: 2px solid var(--line); }
 .cfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; font-size: 12px; color: var(--muted); }
 .cbtns { display: flex; flex-shrink: 0; gap: 8px; }
 .ccard.pop .cnum { animation: pop .2s steps(3); }
@@ -262,7 +273,7 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }
    Seite 3 – Statistik
    ========================================================== */
 .selrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
-.grp { margin-left: 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+.grp { flex-basis: 100%; margin: 6px 0 -2px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 14px; background: var(--panel); border: 2px solid var(--line); }
 .chip i { width: 10px; height: 10px; background: var(--c); border: 2px solid var(--line); }
 .chip:hover { background: var(--soft2); }
@@ -447,16 +458,40 @@ dialog::backdrop { background: rgba(20, 15, 30, .55); }
 .chactions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .chactions .primary { flex: 1; }
 .chcard.over { opacity: .85; }
+.panel.chfold { padding: 0; }
+.chfold > summary { margin: 0; padding: 14px 16px; list-style: none; cursor: pointer; align-items: center; }
+.chfold > summary::-webkit-details-marker { display: none; }
+.chfold > summary:hover { background: var(--soft2); }
+.chfold > summary h2 { font-size: 18px; }
+.chfold > summary .chpct { font-size: 26px; }
+.chfold .chev { width: 14px; flex-shrink: 0; margin-left: 2px; }
+.chfold .chev .px { width: 100%; }
+.chfold[open] .chev { transform: rotate(180deg); }
+.chfold[open] > summary { border-bottom: 2px solid var(--soft); margin-bottom: 14px; }
+.chfold > :not(summary) { margin-left: 16px; margin-right: 16px; }
+.chfold > .chactions { margin-bottom: 16px; }
 .chadd { margin: 0 0 8px; }
 .sec { margin: 28px 0 12px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
 
 /* Challenge-Dialoge */
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.row2 .fl { min-width: 0; }
 .row2 .fl input { min-width: 0; width: 100%; }
+/* Datumsfelder: feste, kleinere Schrift – iOS macht sie sonst riesig und sie überdecken Nachbarfelder */
+.fl input[type=date] { display: block; box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; font-size: 15px; -webkit-appearance: none; appearance: none; }
+.fl input[type=date]::-webkit-date-and-time-value { text-align: left; }
+.durrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: -4px; }
+.durtxt { font-size: 15px; }
+.durtxt.bad { color: var(--miss); }
+.durrow .seg button { padding: 3px 8px; }
 .goals { display: flex; flex-direction: column; gap: 8px; }
 .grow { display: grid; grid-template-columns: 1fr 1fr 1.4fr auto; gap: 6px; padding: 8px; background: var(--soft2); border: 2px solid var(--line); }
 .grow .gn { grid-column: 1 / 4; }
 .grow select { grid-column: 3 / 5; }
+.grow .gnote { display: none; grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+.grow.linked [name=gt], .grow.linked [name=gu] { display: none; }
+.grow.linked select { grid-column: 1 / -1; }
+.grow.linked .gnote { display: block; }
 .grow input, .grow select {
   min-width: 0; padding: 7px 8px; font: inherit; font-size: 15px; font-weight: 400;
   color: var(--ink); background: var(--bg); border: 2px solid var(--line); border-radius: 0; outline: none;
@@ -481,9 +516,15 @@ dialog::backdrop { background: rgba(20, 15, 30, .55); }
 }
 @media (max-width: 640px) {
   .top { gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; }
-  .tabs { order: 3; width: 100%; }
-  .tabs { gap: 6px; }
-  .tab { flex: 1; min-width: 0; padding: 7px 2px; font-size: 14px; }
+  #settingsBtn span { display: none; }
+  #settingsBtn { padding: 7px 9px; }
+  /* Navigation unten, mit dem Daumen erreichbar */
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; gap: 0; background: var(--bg); border-top: 3px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .tab { flex: 1; min-width: 0; flex-direction: column; gap: 3px; padding: 8px 2px 7px; font-size: 12px; border: 0; box-shadow: none; background: transparent; }
+  .tab .px { width: 20px; }
+  .tab:active { transform: none; }
+  .tab.active { background: var(--ink); color: var(--bg); }
+  body { padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
   .erow em { width: 44px; }
   .erow input { width: 92px; }
   main { padding: 14px 10px 56px; }
@@ -502,8 +543,8 @@ dialog::backdrop { background: rgba(20, 15, 30, .55); }
   .tv { font-size: 26px; }
 }
 
-@media (max-width: 420px) {
-  .tab { font-size: 12px; letter-spacing: -.3px; }
+@media (max-width: 380px) {
+  .tab { font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
