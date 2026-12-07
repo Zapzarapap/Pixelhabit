@@ -3,7 +3,7 @@
    Pixel Habits – alles lokal im Browser (localStorage)
    ========================================================== */
 
-const APP_VERSION = '1.5.0'; // muss zu VERSION in sw.js passen
+const APP_VERSION = '1.5.1'; // muss zu VERSION in sw.js passen
 const LS_KEY = 'pixelhabits.v1';
 const COLORS = ['#4caf6d', '#3f8fd8', '#e8913a', '#d75f93', '#8a6bd8', '#2fa79c', '#d6ad2b', '#7c8798'];
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -99,7 +99,7 @@ function normalize(d) {
         id: String(c.id), name: String(c.name || 'Challenge'), start: c.start, days,
         goals: (Array.isArray(c.goals) ? c.goals : []).filter(g => g && g.id).map(g => ({
           id: String(g.id), name: String(g.name || 'Ziel'),
-          target: g.habit ? days : Number(g.target) > 0 ? Number(g.target) : 1, // Habit-Ziel = jeden Tag
+          target: Number(g.target) > 0 ? Number(g.target) : g.habit ? days : 1,
           unit: String(g.unit || ''), habit: g.habit ? String(g.habit) : null,
         })),
       };
@@ -1047,10 +1047,10 @@ function challengeModal(c) {
   const row = g => `<div class="grow ${g.habit ? 'linked' : ''}" data-gid="${g.id}">
       <input type="text" name="gn" class="gn" maxlength="40" placeholder="Ziel, z. B. Uni" value="${esc(g.name)}" autocomplete="off">
       <button type="button" class="btn tiny" data-m="rmgoal" aria-label="Ziel entfernen">${ICON.miss}</button>
-      <input type="text" name="gt" inputmode="decimal" placeholder="Menge" value="${g.target === '' || g.habit ? '' : String(g.target).replace('.', ',')}" autocomplete="off">
+      <input type="text" name="gt" inputmode="decimal" placeholder="${g.habit ? 'jeden Tag' : 'Menge'}"  value="${g.target === '' || (g.habit && g.target === d.days) ? '' : String(g.target).replace('.', ',')}" autocomplete="off">
       <input type="text" name="gu" maxlength="12" placeholder="Einheit" value="${esc(g.habit ? '' : g.unit)}" autocomplete="off">
       <select name="gh" aria-label="Quelle">${opts(g.habit)}</select>
-      <span class="gnote">Jeden Tag erledigen – wird automatisch aus dem Tracker gezählt.</span></div>`;
+      <span class="gnote">Wird automatisch aus dem Tracker gezählt. Menge leer = jeden Tag, sonst z. B. 2 = an 2 Tagen.</span></div>`;
   openModal(`<h2>${isNew ? 'Neue Challenge' : 'Challenge bearbeiten'}</h2>
     <label class="fl"><span>Name</span><input type="text" name="chn" maxlength="40" placeholder="z. B. Fokus-Woche" value="${esc(d.name)}" autocomplete="off"></label>
     <div class="row2"><label class="fl"><span>Start</span><input type="date" name="chs" value="${d.start}"></label>
@@ -1058,7 +1058,7 @@ function challengeModal(c) {
     <div class="durrow"><b class="durtxt"></b><div class="seg">${[7, 14, 30].map(n => `<button type="button" data-m="dur" data-v="${n}">${n} Tage</button>`).join('')}</div></div>
     <div class="fl"><span>Ziele für den ganzen Zeitraum</span><div class="goals">${goals.map(row).join('')}</div>
       <button type="button" class="btn small" data-m="addgoal">+ Ziel</button></div>
-    <p class="hint">Menge und Einheit sind frei wählbar (h, Schritte, ×, L …). Wählst du ein Habit, zählt das Ziel automatisch jeden Tag der Challenge – ohne Mengenangabe.</p>
+    <p class="hint">Menge und Einheit sind frei wählbar (h, Schritte, ×, L …). Wählst du ein Habit, zählt das Ziel automatisch aus dem Tracker – ohne Menge heißt das jeden Tag.</p>
     ${isNew ? '' : '<div class="mrow"><button type="button" class="btn small danger" data-m="del">Challenge löschen</button></div>'}
     ${footer}`,
     (m, b, f) => {
@@ -1089,7 +1089,11 @@ function challengeModal(c) {
         const gn = $('[name=gn]', r).value.trim();
         if (!gn) continue;
         const habit = $('[name=gh]', r).value || null;
-        if (habit) { list.push({ id: r.dataset.gid || uid(), name: gn, target: days, unit: 'Tage', habit }); continue; } // jeden Tag
+        if (habit) { // Menge leer = jeden Tag, sonst Anzahl Tage (z. B. 2× in der Woche)
+          const tv = $('[name=gt]', r).value.trim(), t = tv ? parseAmount(tv) : days;
+          if (!(t > 0)) { $('[name=gt]', r).focus(); toast(`„${gn}“: Menge ungültig`); return false; }
+          list.push({ id: r.dataset.gid || uid(), name: gn, target: t, unit: 'Tage', habit }); continue;
+        }
         const t = parseAmount($('[name=gt]', r).value);
         if (!(t > 0)) { $('[name=gt]', r).focus(); toast(`„${gn}“: Menge fehlt`); return false; }
         list.push({ id: r.dataset.gid || uid(), name: gn, target: t, unit: $('[name=gu]', r).value.trim(), habit: null });
@@ -1121,6 +1125,7 @@ function challengeModal(c) {
     else if (e.target.name === 'gh') {
       const r = e.target.closest('.grow'), nm = $('[name=gn]', r);
       r.classList.toggle('linked', !!e.target.value);
+      $('[name=gt]', r).placeholder = e.target.value ? 'jeden Tag' : 'Menge';
       if (e.target.value && !nm.value.trim()) nm.value = e.target.selectedOptions[0].textContent.replace(/^Habit: /, '');
     }
   });
